@@ -14,7 +14,5 @@ export const IGNORED_FORWARDED_WARNING_INTERVAL_MS = 10 * 60_000;
 export function resolveTrustedProxies(
   env: Record<string, string | undefined>,
 ): BlockList | undefined {
-  return parseProxyList(TRUSTED_PROXIES_VARIABLE, env[TRUSTED_PROXIES_VARIABLE], {
-    refuseEverything: true,
-  });
+  return parseProxyList(TRUSTED_PROXIES_VARIABLE, env[TRUSTED_PROXIES_VARIABLE]);
 }

@@ -103,7 +103,7 @@ export async function build(options: BuildOptions): Promise<FastifyInstance> {
   // TLS-terminating proxy's header, or else this process's own socket.
   const mtlsContextFor =
     options.mtlsContextFor ??
-    (settings.clientCertHeader !== undefined
+    (settings.clientCertHeader !== undefined && settings.trustedProxies !== undefined
       ? proxyMtlsContext(settings.clientCertHeader, settings.trustedProxies)
       : undefined);
 

@@ -16,7 +16,7 @@ export function createTrustProxy(ranges: string | undefined, chain?: string) {
     .filter(Boolean);
   const isTrustedAddress = proxyaddr.compile(configuredRanges);
 
-  const chainProxies = parseProxyList("TRUST_PROXY_CHAIN_CIDRS", chain, { refuseEverything: true });
+  const chainProxies = parseProxyList("TRUST_PROXY_CHAIN_CIDRS", chain);
 
   return (address: string, hop: number): boolean =>
     hop === 0

@@ -57,14 +57,10 @@ function coversEveryAddress(ranges: Range[]): boolean {
 /**
  * Parses a comma-separated list of reverse proxies, each an address or subnet
  * (`10.0.0.2`, `172.18.0.0/16`, `fd00::/8`); undefined when none are named.
- * Any other entry throws an error naming `variable`. With `refuseEverything`
- * the whole list must leave some addresses untrusted in each family.
+ * Any other entry throws an error naming `variable`, and so does a list that
+ * leaves no address of a family untrusted: whom everyone may speak for is nobody.
  */
-export function parseProxyList(
-  variable: string,
-  raw: string | undefined,
-  options: { refuseEverything?: boolean } = {},
-): BlockList | undefined {
+export function parseProxyList(variable: string, raw: string | undefined): BlockList | undefined {
   const entries = (raw ?? "")
     .split(",")
     .map((entry) => entry.trim())
@@ -85,11 +81,9 @@ export function parseProxyList(
     ) {
       throw new Error(`${variable}: entry #${index + 1} is not an address or subnet`);
     }
-    if (options.refuseEverything) {
-      if (bits === 0) throw new Error(`${variable}: entry #${index + 1} would trust every address`);
-      const range = ipv4Range(address, max - (bits ?? max));
-      if (range) ranges.push(range);
-    }
+    if (bits === 0) throw new Error(`${variable}: entry #${index + 1} would trust every address`);
+    const range = ipv4Range(address, max - (bits ?? max));
+    if (range) ranges.push(range);
     if (bits === undefined) list.addAddress(address, family);
     else list.addSubnet(address, bits, family);
   }

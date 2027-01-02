@@ -303,7 +303,7 @@ The service checks each destination and redirect, including registry hosts. To a
 
 A peer with `"mtlsRequired": true` must sign each request and present a verified client certificate. If Caddy verifies that certificate, the peer’s TLS connection must reach Caddy intact. Use a dedicated hostname that bypasses any TLS-terminating CDN, or pass TCP through to Caddy. On a second TLS connection from a CDN, Caddy can verify only the certificate the CDN presents, even if it forwards the right client IP.
 
-Isolate the federation listener so only the verifier can connect. Give Caddy a fixed address on that network, for example `172.18.0.2`, and configure federation with both settings below. Every address in the list can supply a certificate verdict. Trusting a shared subnet would let other containers on it send that header. Leaving the list empty removes the socket address check entirely.
+Isolate the federation listener so only the verifier can connect. Give Caddy a fixed address on that network, for example `172.18.0.2`, and configure federation with both settings below. Every address in the list can supply a certificate verdict. Trusting a shared subnet would let other containers on it send that header. With the header set and the list empty, the service refuses to start.
 
 ```bash
 OPENCONDITIONS_FEDERATION_CLIENT_CERT_HEADER=X-Client-Cert-Sha256

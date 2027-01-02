@@ -154,7 +154,7 @@
       "OPENCONDITIONS_FEDERATION_CLIENT_CERT_HEADER": {
         "type": "string",
         "title": "Client certificate header",
-        "description": "For peers that require mutual TLS behind a TLS-terminating proxy: the request header the proxy puts a verified client certificate's SHA-256 fingerprint in. The proxy must set it itself and be the only way to the service. Empty: the service reads client certificates off its own TLS connections.",
+        "description": "For peers that require mutual TLS behind a TLS-terminating proxy: the request header the proxy puts a verified client certificate's SHA-256 fingerprint in. The proxy must set it itself, and the service starts only with its address among the trusted proxies. Empty: the service reads client certificates off its own TLS connections.",
         "default": "",
         "x-openmapx-secret": false
       },
@@ -174,7 +174,7 @@
       "OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES": {
         "type": "string",
         "title": "Trusted proxies",
-        "description": "The comma-separated addresses or subnets (10.0.0.2, 172.18.0.0/16) of the reverse proxies in front of the service. The client certificate header is taken only from them, and so is X-Forwarded-For, the client address anonymous outbox reads are rate limited by. Empty: the client certificate header from any connection, so the proxy must be the only way to the service, and every anonymous reader behind a proxy metered as the proxy's address.",
+        "description": "The comma-separated addresses or subnets (10.0.0.2, 172.18.0.0/16) of the reverse proxies in front of the service. The client certificate header is taken only from them, and so is X-Forwarded-For, the client address anonymous outbox reads are rate limited by. Required with the client certificate header. A list that covers every address is refused. Empty: no proxy is believed, and every anonymous reader behind one is metered as the proxy's address.",
         "default": "",
         "x-openmapx-secret": false
       },

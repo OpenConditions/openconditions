@@ -35,9 +35,8 @@ describe("parseProxyList", () => {
     },
   );
 
-  it.each(["0.0.0.0/0", "::/0"])("rejects %s only when asked to refuse everything", (entry) => {
-    expect(parseProxyList("PROXIES", entry)).toBeDefined();
-    expect(() => parseProxyList("PROXIES", entry, { refuseEverything: true })).toThrow(
+  it.each(["0.0.0.0/0", "::/0"])("rejects %s, which names everyone", (entry) => {
+    expect(() => parseProxyList("PROXIES", entry)).toThrow(
       "PROXIES: entry #1 would trust every address",
     );
   });
@@ -50,11 +49,8 @@ describe("parseProxyList", () => {
     "::ffff:0:0/96",
     "::fffe:0:0/95",
     "0.0.0.0/1,::ffff:128.0.0.0/97",
-  ])("rejects universal coverage by %s only for the new settings", (raw) => {
-    expect(parseProxyList("PROXIES", raw)).toBeDefined();
-    expect(() => parseProxyList("PROXIES", raw, { refuseEverything: true })).toThrow(
-      /PROXIES: .*trust every address/,
-    );
+  ])("rejects the whole of %s, which names everyone together", (raw) => {
+    expect(() => parseProxyList("PROXIES", raw)).toThrow(/PROXIES: .*trust every address/);
   });
 
   it("counts overlaps once and lets a single address fill the last gap", () => {
@@ -64,13 +60,10 @@ describe("parseProxyList", () => {
       return `${octets.join(".")}/${i + 1}`;
     }).join(",");
     const raw = `128.0.0.0/1,${exceptZero},::ffff:0.0.0.1,2001:db8::/32`;
-    const options = { refuseEverything: true };
-    const proxies = parseProxyList("PROXIES", raw, options)!;
+    const proxies = parseProxyList("PROXIES", raw)!;
     expect(isTrustedProxy(proxies, "0.0.0.0")).toBe(false);
     expect(isTrustedProxy(proxies, "0.0.0.1")).toBe(true);
-    expect(() => parseProxyList("PROXIES", `${raw},0.0.0.0`, options)).toThrow(
-      /trust every address/,
-    );
+    expect(() => parseProxyList("PROXIES", `${raw},0.0.0.0`)).toThrow(/trust every address/);
   });
 
   it("allows all of IPv6 except a single mapped address", () => {
@@ -81,14 +74,11 @@ describe("parseProxyList", () => {
       groups[index] = groups[index]! ^ (0x8000 >> (i % 16));
       return `${groups.map((n) => n.toString(16)).join(":")}/${i + 1}`;
     }).join(",");
-    const options = { refuseEverything: true };
-    const proxies = parseProxyList("PROXIES", raw, options)!;
+    const proxies = parseProxyList("PROXIES", raw)!;
     expect(isTrustedProxy(proxies, "ffff::1")).toBe(true);
     expect(isTrustedProxy(proxies, "0.0.0.0")).toBe(false);
     expect(isTrustedProxy(proxies, "0.0.0.1")).toBe(true);
-    expect(() => parseProxyList("PROXIES", `${raw},::ffff:0:0`, options)).toThrow(
-      /trust every address/,
-    );
+    expect(() => parseProxyList("PROXIES", `${raw},::ffff:0:0`)).toThrow(/trust every address/);
   });
 });
 

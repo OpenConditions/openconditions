@@ -171,6 +171,8 @@ describe("POST /peer/products — mTLS a TLS-terminating proxy verified", () => 
   const env = () => ({
     ...enabledEnv,
     OPENCONDITIONS_FEDERATION_CLIENT_CERT_HEADER: "X-Client-Cert-Sha256",
+    // An injected request comes from 127.0.0.1.
+    OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: "127.0.0.1",
   });
   const post = async (headers: Record<string, string>) => {
     const app = await build({ sql, env: env(), logger: false });
@@ -213,7 +215,7 @@ describe("POST /peer/products — mTLS a TLS-terminating proxy verified", () => 
     ).toBe("mtls-required");
   }, 30_000);
 
-  it("takes the header only from the proxies named, when they are", async () => {
+  it("takes the header only from the proxies named", async () => {
     const from = async (proxies: string) => {
       const app = await build({
         sql,
@@ -222,7 +224,6 @@ describe("POST /peer/products — mTLS a TLS-terminating proxy verified", () => 
       });
       try {
         const req = await signed(mtlsPeer, "POST", "/peer/products", productsRequest("peer-mtls"));
-        // An injected request comes from 127.0.0.1.
         return await app.inject({
           method: "POST",
           url: "/peer/products",

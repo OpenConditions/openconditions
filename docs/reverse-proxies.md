@@ -51,7 +51,7 @@ Use comma-separated IPv4 or IPv6 addresses or subnets. Only `TRUST_PROXY_CIDRS` 
 
 A service reads addresses from the nearest proxy outwards. It treats the first untrusted address as the client and ignores entries beyond it. If a client connects directly from an untrusted address, its headers have no effect.
 
-Both ingest roles validate `TRUST_PROXY_CHAIN_CIDRS` at startup. This setting and `OPENCONDITIONS_CONTRIBUTIONS_TRUSTED_PROXIES` reject hostnames, hop counts and combinations that cover all IPv4 or all IPv6 addresses. This includes two complementary `/1` ranges and `::ffff:0:0/96`. Even an accepted range such as `2000::/3` can include real clients. Federation accepts universal ranges, which would let anyone choose their client address. Use only your proxies' addresses.
+The services check these lists at startup, both ingest roles `TRUST_PROXY_CHAIN_CIDRS`. That setting and the contributions and federation lists reject hostnames, hop counts and combinations that cover all IPv4 or all IPv6 addresses. This includes two complementary `/1` ranges and `::ffff:0:0/96`. Even an accepted range such as `2000::/3` can include real clients. Use only your proxies' addresses.
 
 ## A CDN or another proxy in front
 
@@ -83,7 +83,7 @@ Nginx and Caddy can check the chain themselves and forward a single address. Kee
 
 For [mutual TLS](federation-onboarding.md#mutual-tls), route the federation hostname directly to the verifier or use TCP passthrough. If a CDN terminates the peer’s TLS connection, a proxy behind it sees the CDN’s connection. Resolving the client IP cannot recover the peer’s certificate.
 
-Only the verifier should reach the federation service. Give it a dedicated, stable address and set `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES` to that address alone. Every listed address can supply the configured certificate header. With an empty list, the service accepts that header from any connection. The verifier must replace any incoming value with its own verdict. Peers still sign their requests.
+Only the verifier should reach the federation service. Give it a dedicated, stable address and set `OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES` to that address alone. Every listed address can supply the configured certificate header. The service refuses to start with a certificate header and an empty list. The verifier must replace any incoming value with its own verdict. Peers still sign their requests.
 
 ## Protect remote reads from OpenMapX
 

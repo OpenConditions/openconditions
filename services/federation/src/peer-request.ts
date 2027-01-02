@@ -71,17 +71,13 @@ function socketMtlsContext(req: FastifyRequest): MtlsContext | undefined {
  * fingerprint in `header` is a certificate the proxy verified, its absence
  * none, and a header sent twice none either. So is the SHA-256 of empty
  * input, which Caddy puts in the header for a connection without a client
- * certificate. Sound only where the proxy
- * verifies the certificate, sets the header itself whatever the client sent,
- * and is the only way to reach the service; the peer's signature is required
- * all the same. With `proxies`, the header counts only on a connection from
- * one of their addresses.
+ * certificate. The header counts only on a connection from one of `proxies`.
+ * Sound only where each of them verifies the certificate and sets the header
+ * itself whatever the client sent; the peer's signature is required all the same.
  */
-export function proxyMtlsContext(header: string, proxies?: BlockList) {
+export function proxyMtlsContext(header: string, proxies: BlockList) {
   return (req: FastifyRequest): MtlsContext | undefined => {
-    if (proxies !== undefined && !isTrustedProxy(proxies, req.socket.remoteAddress)) {
-      return undefined;
-    }
+    if (!isTrustedProxy(proxies, req.socket.remoteAddress)) return undefined;
     const value = req.headers[header];
     if (typeof value !== "string" || value.includes(",")) return undefined;
     const fingerprint = value.trim();

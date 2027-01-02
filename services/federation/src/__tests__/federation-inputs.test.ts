@@ -44,12 +44,30 @@ describe("federation startup", () => {
     expect(() => proxies(`127.0.0.1, ${subnet}`)).toThrow(/TRUSTED_PROXIES: entry #2/);
   });
 
-  it("keeps configured networks including an explicit zero prefix", () => {
+  it("keeps the configured networks, and none that names everyone", () => {
     const list = proxies("192.0.2.0/24, fd00::/8");
     expect(isTrustedProxy(list, "::ffff:192.0.2.7")).toBe(true);
     expect(isTrustedProxy(list, "198.51.100.1")).toBe(false);
     expect(isTrustedProxy(list, "fd12::1")).toBe(true);
-    expect(isTrustedProxy(proxies("0.0.0.0/0"), "198.51.100.1")).toBe(true);
+    for (const everyone of ["0.0.0.0/0", "::/0", "0.0.0.0/1, 128.0.0.0/1"]) {
+      expect(() => proxies(everyone)).toThrow(/TRUSTED_PROXIES: .*trust every address/);
+    }
+  });
+
+  it("takes a certificate from a header only with the proxy named that sets it", () => {
+    const env = {
+      ...enabled,
+      OPENCONDITIONS_FEDERATION_CLIENT_CERT_HEADER: "X-Client-Cert-Sha256",
+    };
+    for (const none of [undefined, "", " , "]) {
+      expect(() =>
+        resolveFederationSettings({ ...env, OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: none }),
+      ).toThrow(/CLIENT_CERT_HEADER needs OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES/);
+    }
+    expect(
+      resolveFederationSettings({ ...env, OPENCONDITIONS_FEDERATION_TRUSTED_PROXIES: "10.0.0.2" })
+        .clientCertHeader,
+    ).toBe("x-client-cert-sha256");
   });
 
   it("names the pool setting before an impossible array length reaches postgres", () => {
