@@ -241,6 +241,7 @@ export async function runSession(
         statesComplete: true,
         states: { confirmed: evidence.networkValidated, standIn: false },
         offersLeftOut: false,
+        ...(acquired.lacks === undefined ? {} : { warning: acquired.lacks }),
         // A record left out would be missing from every later poll too: the state counts it as told.
         atomicCandidate: slot.state !== undefined || slot.atomicCandidate === true,
         session,

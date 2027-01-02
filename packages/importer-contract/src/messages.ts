@@ -172,8 +172,9 @@ export const planStepSchema = z.union([
     read,
     /**
      * What the publisher lists and the plan left out on purpose, for an operator
-     * to read. Only the plan of a bulletin may say so: what it did ask for is
-     * whole, and the host shows beside it that it is not all there is.
+     * to read. Only the plan of a bulletin may say so, or of a session that ends
+     * nothing for its absence: what it did ask for is whole, and the host shows
+     * beside it that it is not all there is.
      */
     lacks: z.string().min(1).max(1024).optional(),
   }),

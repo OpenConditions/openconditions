@@ -7,6 +7,7 @@ import { ImporterError } from "../importers/child-process.js";
 import { decode, type HeldState } from "../importers/decode.js";
 import { assertSaid } from "../importers/operations.js";
 import { acquire } from "../importers/plan.js";
+import { SLOTS } from "../importers/registry.js";
 import { createImporterRunner, type ImporterRunner } from "../importers/runner.js";
 import { buildLedger, ledgerFacts, ledgerFeed, ledgerPort } from "./helpers/ledger.js";
 import type { Misdeed } from "./importers/ledger-importer.js";
@@ -68,8 +69,16 @@ describe("a plan", { timeout: 30_000 }, () => {
     );
   });
 
-  it("may leave out nothing unless it fills a bulletin, whose window shows what it lacks", async () => {
-    await expect(plan("leaves-out")).rejects.toThrow("leaves out part of what is no bulletin");
+  it("may leave something out only where nothing ends by its absence, and has no gap by that", async () => {
+    await expect(plan("leaves-out")).rejects.toThrow("the plan ends with window answered up to");
+    const slot = SLOTS.get("hazards/geonet")!;
+    const { completeness } = slot;
+    try {
+      Object.assign(slot, { completeness: { absence: "ends" } });
+      await expect(plan("leaves-out")).rejects.toThrow("may leave nothing out");
+    } finally {
+      Object.assign(slot, { completeness });
+    }
   });
 
   it("may say of an answer only what the answer says", async () => {

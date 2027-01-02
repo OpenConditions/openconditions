@@ -2,6 +2,7 @@ import {
   type Facts,
   type InvocationInput,
   type ReadAnswer,
+  sessionOf,
   slotKey,
 } from "@openconditions/importer-contract";
 import { type CatalogFeed, readerFeed } from "@openconditions/ingest-framework";
@@ -54,7 +55,7 @@ export interface Acquired {
   /** The reader that planned them, which alone may decode them. */
   importer: InstalledArtifact;
   operations: Operations;
-  /** What the publisher lists and a bulletin's plan left out on purpose. */
+  /** What the publisher lists and the plan left out on purpose. */
   lacks?: string;
 }
 
@@ -141,8 +142,10 @@ export async function acquire(runner: ImporterRunner, request: AcquireRequest): 
   for (let rounds = 0; rounds < acquisition.rounds; rounds++) {
     const step = await next(round);
     if ("finish" in step) {
-      if (step.lacks !== undefined && slot.messageWindow === undefined) {
-        throw new Error(`the importer ${importer.family} leaves out part of what is no bulletin`);
+      // Where a record ends by its absence, what is left out would end.
+      const keeps = sessionOf(slot, feed) && slot.completeness?.absence === "kept";
+      if (step.lacks !== undefined && slot.messageWindow === undefined && !keeps) {
+        throw new Error(`the importer ${importer.family} may leave nothing out`);
       }
       operations.finish();
       return { answers, importer, operations, ...(step.lacks ? { lacks: step.lacks } : {}) };
