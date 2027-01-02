@@ -319,6 +319,8 @@ Require exactly one result per requested grant. If a result is missing, repeated
 
 A record ends at the earliest of its own deadline, its instant in this table and the grant's `expiresAt`. Its own deadline is `freshness.expiresAt`, as the last [renewal](#current-state) moved it, and for a reading also its `validUntil`. When the source falls silent, records end here without another word from the publisher, at the same instant as for the publisher's own readers. A crowd report goes by its own deadline alone.
 
+What you show also ends with [the hour without an answered check](#grants), crowd reports included. The end you state to your own readers, as `freshness.expiresAt` and as `validUntil` of a polled state that has no end of its own, is never later than that.
+
 Take evidence over by how much of your state it covers.
 
 - An `unchanged` check that still covers everything you hold replaces your evidence. Null means the source is never polled and nothing lapses for want of a poll.
