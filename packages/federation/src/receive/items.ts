@@ -112,7 +112,7 @@ export function admitItem(
       : refuse(reason);
   }
   const { evidence, provenance } = admission.record as Rec;
-  const record: Rec = {
+  const stated: Rec = {
     ...admission.record,
     // Whether a report may steer traffic is decided where its evidence was weighed, for there only.
     ...(evidence === undefined
@@ -121,10 +121,11 @@ export function admitItem(
   };
   if ((provenance as Rec)["sourceId"] !== from.sourceId)
     return fault("the record is of another source");
-  const shown = projectRecord(record as unknown as PublishedRecord, from.selection, {
+  // The projection of its publisher, once more: what it should have left out is not kept here.
+  const record = projectRecord(stated as unknown as PublishedRecord, from.selection, {
     federateExtras: true,
-  });
-  if (shown === undefined) {
+  }) as Rec | undefined;
+  if (record === undefined) {
     return { ok: false, id, reason: "the grant does not cover the record", uncovered: true };
   }
   const geometry = orNull(get(record, "location", "geometry"));
