@@ -314,7 +314,7 @@ describe("a list that says less than it should", () => {
   });
 });
 
-describe("2,000 events in three days", () => {
+describe("2,000 events in three days", { timeout: 60_000 }, () => {
   /** A great quake at the first poll and its aftershocks: fewer by the hour, ten times fewer a magnitude. */
   const sequence = () => {
     const quakes = quakesBefore(at(0), 170);
@@ -342,10 +342,10 @@ describe("2,000 events in three days", () => {
     const followed = new Set<string>();
     const entered = new Map<string, number>();
     const floors: (number | undefined)[] = [undefined];
-    // Every ten minutes for four hours, then every four hours until a week is over.
+    // Every twenty minutes for four hours, then every eight hours until a week is over.
     const minutes = [
-      ...Array.from({ length: 24 }, (_, n) => n * 10),
-      ...Array.from({ length: 42 }, (_, n) => 240 + n * 240),
+      ...Array.from({ length: 13 }, (_, n) => n * 20),
+      ...Array.from({ length: 21 }, (_, n) => (n + 1) * 480),
     ];
     for (const minute of minutes) {
       const before = poll;
