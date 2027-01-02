@@ -95,7 +95,9 @@ export const reportRefusal = conditionsSchema.table(
  * from another report names it in `details.merged`, which is how a merged
  * report finds its survivor. `actor_key_id` is a local reporter or null (a
  * peer's delivery, an external resolution); deleting the reporter keeps its
- * evidence and clears the key.
+ * evidence and clears the key. A report of a reading names its series in
+ * `details.series`: a later reading replaces it there, and what is removed with the
+ * series is found by that.
  */
 export const reportEvidence = conditionsSchema.table(
   "report_evidence",

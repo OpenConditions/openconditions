@@ -19,8 +19,8 @@
  *   changes, and transactions the subscribers saw may be gone.
  * - After rolling the database back in place from a filesystem snapshot or an
  *   older base backup nothing in the database says so (its OID and the
- *   cluster's identifier stay); the operator deletes the row before starting
- *   the service.
+ *   cluster's identifier stay). The ingest service notices it, or its operator
+ *   says so, and holding the instance (`conditions.after_restore`) deletes the row.
  *
  * In each case {@link ensureJournalEpoch} starts a new epoch at boot. Every
  * source's publication gets a new epoch of its own, since its versions belong

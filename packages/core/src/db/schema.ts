@@ -817,8 +817,8 @@ export const federationOutbox = conditionsSchema.table(
  * Which history the journal's entries belong to: at most one row. `txid` is a
  * raw transaction id, so a cursor only means something within one database
  * history. `epoch` names the current one; the federation service starts a new
- * epoch at boot, emptying the journal, when the row is missing (the operator's
- * request after rolling the database back), when the database is another one
+ * epoch at boot, emptying the journal, when the row is missing (a restore was
+ * noted, or the operator asked for it), when the database is another one
  * than it was (a dump restored into a new database, a database re-created from
  * a template, a move to another cluster), when transaction ids went back (a
  * logical restore) or when the Postgres timeline changed (point-in-time
