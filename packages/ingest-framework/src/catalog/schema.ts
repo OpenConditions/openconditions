@@ -514,6 +514,10 @@ export const endpointSchema = z
     if (e.reference && !e.decoder) {
       ctx.addIssue({ code: "custom", path: ["decoder"], message: "reference requires a decoder" });
     }
+    if (e.reference && e.headers) {
+      // They could hold a credential, and the definition names no host they would go to.
+      ctx.addIssue({ code: "custom", path: ["headers"], message: "reference takes no headers" });
+    }
     if (e.fanout && !e.urls && !e.expand && !e.each) {
       ctx.addIssue({ code: "custom", path: ["fanout"], message: "fanout requires urls or expand" });
     }
