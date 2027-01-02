@@ -1,5 +1,5 @@
 import { memoryAccounts } from "@openconditions/ingest-framework";
-import { expect, test } from "vitest";
+import { expect, test, vi } from "vitest";
 import { CachePacing } from "../pipeline/cache-pacing.js";
 
 test("receipt-time cache deadlines account for Date, Age, response delay and 304", async () => {
@@ -166,3 +166,42 @@ test("a new process keeps the hold and the growing backoff of the one before", a
   await third.wrap((async () => new Response("ok")) as typeof fetch)("https://example.com/1");
   expect(await accounts("se-smhi-weather").read()).toMatchObject({ notBefore: 0, failures: 0 });
 });
+
+test.each([
+  [503, 1_200_000],
+  [500, 1_200_000],
+  [200, 0],
+])(
+  "a count that cannot be stored after a %i is made once and leaves no body open",
+  async (status, waitMs) => {
+    const now = Date.parse("2026-11-09T14:00:00Z");
+    const pause = vi.fn(async () => {
+      throw new Error("the database is away");
+    });
+    const policy = new CachePacing(() => now, {
+      read: async () => ({ notBefore: 0, failures: 1, requests: 0, bytes: 0 }),
+      pause,
+      charge: async () => {},
+      refund: async () => {},
+    });
+    await policy.restore();
+    const cancelled = vi.fn();
+    const headers = { "cache-control": "max-age=600" };
+    const send = policy.wrap(
+      (async () =>
+        new Response(new ReadableStream({ cancel: cancelled }), {
+          status,
+          headers,
+        })) as typeof fetch,
+    );
+    await expect(send("https://example.com/data")).rejects.toThrow("the database is away");
+    expect(pause).toHaveBeenCalledOnce();
+    expect(cancelled).toHaveBeenCalledOnce();
+    // The second refusal in a row waits for 20 minutes, a third would for 40.
+    const other = ["https://example.com/other"];
+    expect(policy.ready(other, now + waitMs)).toBe(true);
+    expect(policy.ready(other, now + waitMs - 1)).toBe(waitMs === 0);
+    // An answer keeps its own time whatever became of the count.
+    expect(policy.ready(["https://example.com/data"], now + 599_999)).toBe(false);
+  },
+);

@@ -46,13 +46,14 @@ export class CachePacing {
         const sent = this.now();
         if (sent >= deadline) throw new Error("cumulative acquisition deadline");
         if (!this.ready([url], sent)) throw new Error("HTTP cache/backoff deadline");
+        const budget = Number.isFinite(deadline)
+          ? AbortSignal.timeout(Math.max(1, Math.ceil(deadline - sent)))
+          : undefined;
+        const headers = new Headers(init?.headers);
+        headers.set("Cache-Control", "no-cache");
+        let response: Response;
         try {
-          const budget = Number.isFinite(deadline)
-            ? AbortSignal.timeout(Math.max(1, Math.ceil(deadline - sent)))
-            : undefined;
-          const headers = new Headers(init?.headers);
-          headers.set("Cache-Control", "no-cache");
-          const response = await upstream(
+          response = await upstream(
             input,
             budget
               ? {
@@ -62,46 +63,58 @@ export class CachePacing {
                 }
               : { ...init, headers },
           );
-          const received = this.now();
-          if (response.status === 429 || response.status === 503) {
-            const retry = response.headers.get("retry-after");
-            const retryAt =
-              retry !== null && /^\d+$/.test(retry)
-                ? received + Number(retry) * 1000
-                : Date.parse(retry ?? "");
-            await this.backoff(received, Number.isFinite(retryAt) ? retryAt : 0);
-          } else if (response.ok || response.status === 304) {
-            const cache = response.headers.get("cache-control") ?? "";
-            const maxAge = /(?:^|,)\s*max-age\s*=\s*"?(\d+)"?/i.exec(cache);
-            const date = Date.parse(response.headers.get("date") ?? "");
-            const age = Number(response.headers.get("age") ?? "0");
-            const currentAge = Math.max(
-              Number.isFinite(date) ? Math.max(0, received - date) : 0,
-              Number.isFinite(age) && age >= 0 ? age * 1000 + received - sent : Infinity,
-            );
-            const lifetime =
-              maxAge && !/(?:^|,)\s*(?:no-cache|no-store)\b/i.test(cache)
-                ? Number(maxAge[1]) * 1000
-                : 0;
-            // HTTP age limits reuse; source timestamps independently govern publication validity.
-            if (this.failures > 0) await this.account.pause(0, 0);
-            this.failures = 0;
-            this.deadlines.set(url, received + Math.max(0, lifetime - currentAge));
-          } else {
-            await this.backoff(received, 0);
-          }
-          if (!response.ok && response.status !== 304) await response.body?.cancel();
-          return response;
         } catch (error) {
           // Ended from this side, the request says nothing of its publisher.
           if (init?.signal?.aborted || error instanceof WorkSuperseded) throw error;
           await this.backoff(this.now(), 0);
           throw error;
         }
+        const usable = response.ok || response.status === 304;
+        if (!usable) void response.body?.cancel().catch(() => {});
+        try {
+          await this.note(url, response, sent);
+        } catch (error) {
+          // What could not be stored is counted here all the same, and nobody gets the answer.
+          if (usable) void response.body?.cancel().catch(() => {});
+          throw error;
+        }
+        return response;
       });
       this.turn = run.catch(() => {});
       return run;
     }) as typeof fetch;
+  }
+
+  /** What an answer to a request of `sent` says of the next one. */
+  private async note(url: string, response: Response, sent: number): Promise<void> {
+    const received = this.now();
+    if (response.status === 429 || response.status === 503) {
+      const retry = response.headers.get("retry-after");
+      const retryAt =
+        retry !== null && /^\d+$/.test(retry)
+          ? received + Number(retry) * 1000
+          : Date.parse(retry ?? "");
+      await this.backoff(received, Number.isFinite(retryAt) ? retryAt : 0);
+      return;
+    }
+    if (!response.ok && response.status !== 304) {
+      await this.backoff(received, 0);
+      return;
+    }
+    const cache = response.headers.get("cache-control") ?? "";
+    const maxAge = /(?:^|,)\s*max-age\s*=\s*"?(\d+)"?/i.exec(cache);
+    const date = Date.parse(response.headers.get("date") ?? "");
+    const age = Number(response.headers.get("age") ?? "0");
+    const currentAge = Math.max(
+      Number.isFinite(date) ? Math.max(0, received - date) : 0,
+      Number.isFinite(age) && age >= 0 ? age * 1000 + received - sent : Infinity,
+    );
+    const lifetime =
+      maxAge && !/(?:^|,)\s*(?:no-cache|no-store)\b/i.test(cache) ? Number(maxAge[1]) * 1000 : 0;
+    // HTTP age limits reuse; source timestamps independently govern publication validity.
+    this.deadlines.set(url, received + Math.max(0, lifetime - currentAge));
+    if (this.failures > 0) await this.account.pause(0, 0);
+    this.failures = 0;
   }
 
   private async backoff(received: number, retryAt: number): Promise<void> {

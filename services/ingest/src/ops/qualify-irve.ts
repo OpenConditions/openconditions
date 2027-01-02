@@ -265,7 +265,10 @@ export async function qualifyIrve(
 ): Promise<IrveReport> {
   const feed = irveFeed();
   const answer = await fetchFn(HEALTH_URL);
-  if (!answer.ok) throw Error(`aggregator health answered ${answer.status}`);
+  if (!answer.ok) {
+    void answer.body?.cancel().catch(() => {});
+    throw Error(`aggregator health answered ${answer.status}`);
+  }
   const health = healthOf(await boundedJson(answer));
   const state = createFetchState();
   const payloads: Record<string, readonly Buffer[]> = {};

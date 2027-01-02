@@ -70,3 +70,16 @@ test("parent cancellation prevents subsequent requests", async () => {
     b.close();
   }
 });
+
+test("gives up an answer that comes as the budget ends", async () => {
+  const parent = new AbortController();
+  const cancelled = vi.fn();
+  const b = acquisitionBudget({ requests: 5, bytes: 100, deadlineSec: 30 }, parent.signal);
+  const send = b.metered(async () => {
+    parent.abort(new Error("the feed was paused"));
+    return new Response(new ReadableStream({ cancel: cancelled }));
+  });
+  await expect(send("https://example.org/a")).rejects.toThrow("the feed was paused");
+  expect(cancelled).toHaveBeenCalledOnce();
+  b.close();
+});

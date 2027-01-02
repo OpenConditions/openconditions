@@ -222,7 +222,14 @@ function spentTime(budgetMs: number, late: (what: "fetch" | "reservation") => vo
   };
 }
 
-/** Bound streamed bytes and retain the request deadline until consumption or cancellation. */
+/** As much of a refusal is taken in at once: more than any message of an API. */
+const REFUSAL_BYTES = 64 * 1024;
+
+/**
+ * Bound streamed bytes and retain the request deadline until consumption or cancellation.
+ * Until then the connection stays open and the request counts as under way. The body
+ * of a refusal is taken in by itself, so that one nobody looks at keeps neither.
+ */
 function capBody(
   res: Response,
   maxBytes: number,
@@ -250,7 +257,7 @@ function capBody(
     signal.removeEventListener("abort", abort);
     finish(failed, encoded && !failed ? declared : seen);
   };
-  const body = new ReadableStream<Uint8Array>({
+  const source: UnderlyingDefaultSource<Uint8Array> = {
     start(controller) {
       abort = () => {
         if (done) return;
@@ -285,8 +292,11 @@ function capBody(
       end(true);
       void reader.cancel(reason).catch(() => {});
     },
-  });
-  return new Response(body, {
+  };
+  const ahead = res.ok
+    ? undefined
+    : new ByteLengthQueuingStrategy({ highWaterMark: REFUSAL_BYTES });
+  return new Response(new ReadableStream(source, ahead), {
     status: res.status,
     statusText: res.statusText,
     headers: res.headers,

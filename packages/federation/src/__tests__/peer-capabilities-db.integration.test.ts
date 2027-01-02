@@ -2,7 +2,7 @@ import { schemaVersions } from "@openconditions/model";
 import { productionRegistry } from "@openconditions/model-registry";
 import { createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import type postgres from "postgres";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   type ActorConfig,
   actorCapabilities,
@@ -126,10 +126,13 @@ describe("a peer's capabilities", () => {
     await refreshPeerCapabilities(sql, peer(), { local, fetchImpl: serving(actor), now: NOW });
     expect(await loadPeerVersions(sql, "peer.example.net")).toEqual(versions);
 
-    const down = (async () => new Response("", { status: 503 })) as typeof fetch;
+    const cancel = vi.fn();
+    const down = (async () =>
+      new Response(new ReadableStream({ cancel }), { status: 503 })) as typeof fetch;
     expect(
       await refreshPeerCapabilities(sql, peer(), { local, fetchImpl: down, now: LATER }),
     ).toEqual({ ok: false, reason: "the actor document answered 503" });
+    expect(cancel).toHaveBeenCalledOnce();
     expect(await loadPeerVersions(sql, "peer.example.net")).toEqual(versions);
   });
 });

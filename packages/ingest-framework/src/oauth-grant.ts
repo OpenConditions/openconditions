@@ -160,6 +160,7 @@ async function tokenRequest(
     signal?.removeEventListener("abort", giveUp);
   }
   if (reservation && !sent) {
+    void res.body?.cancel().catch(() => {});
     throw new Error("a refresh token was sent by a fetch that does not end at the egress guard");
   }
   if (!res.ok) {

@@ -242,3 +242,18 @@ test.each([
   }) as typeof fetch;
   await expect(fetchEndpoint(feed, "main", fetcher)).rejects.toThrow(error);
 });
+
+test.each(["hits", "page"])("GeoFA gives up the body of a refused %s request", async (what) => {
+  const cancelled = vi.fn();
+  const fetcher = (async (input) => {
+    if (what === "page" && String(input).includes("resultType=hits"))
+      return new Response('<c numberMatched="1"/>');
+    return new Response(new ReadableStream({ cancel: cancelled }), { status: 500 });
+  }) as typeof fetch;
+  const open = catalogFeed({
+    format: "geofa",
+    endpoints: { main: { url, cadenceSec: 86400, geofa: { nonWithdrawing: true } } },
+  });
+  await expect(fetchEndpoint(open, "main", fetcher)).rejects.toThrow(/HTTP 500/);
+  expect(cancelled).toHaveBeenCalledOnce();
+});

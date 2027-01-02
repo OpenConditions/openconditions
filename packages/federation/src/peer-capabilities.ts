@@ -114,7 +114,10 @@ export async function refreshPeerCapabilities(
     const res = await opts.fetchImpl(peer.actorUrl, {
       headers: { accept: FEDERATION_JSON },
     });
-    if (!res.ok) return { ok: false, reason: `the actor document answered ${res.status}` };
+    if (!res.ok) {
+      void res.body?.cancel().catch(() => {});
+      return { ok: false, reason: `the actor document answered ${res.status}` };
+    }
     actor = await boundedJson(res);
   } catch (err) {
     return { ok: false, reason: `the actor document could not be fetched: ${String(err)}` };

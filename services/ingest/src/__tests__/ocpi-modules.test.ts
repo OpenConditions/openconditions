@@ -59,6 +59,13 @@ describe("an OCPI party's modules", () => {
     expect(redirects).toEqual(["error", "error"]);
   });
 
+  it("are not asked for after a refusal, whose body is given up", async () => {
+    const cancel = vi.fn();
+    const refusal = () => new Response(new ReadableStream({ cancel }), { status: 403 });
+    await expect(party(refusal).find()).rejects.toThrow(/HTTP 403/);
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it.each([
     [
       "another origin",

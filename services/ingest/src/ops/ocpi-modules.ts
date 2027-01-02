@@ -99,7 +99,10 @@ export async function discoverOcpiModules(
       throw new Error(`${feed.id}: the party points to another origin, which was not approved`);
     }
     const response = await send(url, { redirect: "error" });
-    if (!response.ok) throw new Error(`${feed.id}: HTTP ${response.status}`);
+    if (!response.ok) {
+      void response.body?.cancel().catch(() => {});
+      throw new Error(`${feed.id}: HTTP ${response.status}`);
+    }
     return boundedBody(response);
   };
   const versions = await runAuxiliary(deps.runner, OCPI_VERSIONS, {

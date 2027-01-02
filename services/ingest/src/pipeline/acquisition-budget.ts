@@ -30,7 +30,10 @@ export function acquisitionBudget(
       ? AbortSignal.any([controller.signal, init.signal])
       : controller.signal;
     const response = await send(input, { ...init, signal });
-    check();
+    if (controller.signal.aborted) {
+      void response.body?.cancel().catch(() => {});
+      throw controller.signal.reason;
+    }
     if (!response.body) return response;
     const reader = response.body.getReader();
     const body = new ReadableStream<Uint8Array>({

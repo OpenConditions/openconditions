@@ -835,6 +835,34 @@ describe("the dispatch gate", () => {
     expect(dropped.log).toEqual(["pass a.test", "end a.test 500"]);
   });
 
+  it("sees the end of a refusal that nobody reads or gives up", async () => {
+    const { log, dispatch } = recorder();
+    const answering = (body: BodyInit) =>
+      guardedFetch(
+        (async () => new Response(body, { status: 500 })) as unknown as typeof fetch,
+        { ...limits, maxBytes: 10_000_000, dispatch },
+        {},
+        lookup,
+      )("https://a.test/");
+    const res = await answering("no");
+    await vi.waitFor(() => expect(log).toEqual(["pass a.test", "end a.test 500"]));
+    expect(await res.text()).toBe("no");
+
+    // One that is no message is not taken in for it.
+    let taken = 0;
+    const endless = await answering(
+      new ReadableStream({
+        pull(stream) {
+          taken += 10_000;
+          stream.enqueue(new Uint8Array(10_000));
+        },
+      }),
+    );
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(taken).toBeLessThan(200_000);
+    await endless.body?.cancel();
+  });
+
   it("stands before a browser-like client as well", async () => {
     const { log, dispatch } = recorder(1);
     const client = {

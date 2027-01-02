@@ -56,7 +56,10 @@ export async function fetchGeofa(
         u.searchParams.delete(key);
       u.searchParams.set("resultType", "hits");
       const response = await fetcher(u.toString(), { signal: controller.signal });
-      if (!response.ok) throw new Error(`GeoFA: hits HTTP ${response.status}`);
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
+        throw new Error(`GeoFA: hits HTTP ${response.status}`);
+      }
       let text = "";
       if (!response.body) throw new Error("GeoFA: missing hits body");
       for await (const chunk of response.body) {
@@ -80,8 +83,10 @@ export async function fetchGeofa(
       next.searchParams.set("count", String(pageSize));
       next.searchParams.set("startIndex", String(count));
       const response = await fetcher(next.toString(), { signal: controller.signal });
-      if (!response.ok)
+      if (!response.ok) {
+        void response.body?.cancel().catch(() => {});
         throw new Error(`GeoFA: page failed HTTP ${response.status}; retry on next daily poll`);
+      }
       const chunks: Uint8Array[] = [];
       if (!response.body) throw new Error("GeoFA: missing body");
       for await (const chunk of response.body) {
