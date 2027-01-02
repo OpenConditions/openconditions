@@ -498,7 +498,8 @@ export class PeerPull {
       outcomes.some((outcome) => outcome.status === "replaced") ||
       answer.value.results.some((r) => "refused" in r && r.withdrawnThrough !== undefined);
     const now = this.#clock();
-    this.#renewAt = now + (outcomes.length ? RENEW_MS : UNHELD_RETRY_MS);
+    // An answer to a request that names nothing leaves nothing to take over: the peer has let everything go.
+    this.#renewAt = now + (outcomes.length || !wanted.length ? RENEW_MS : UNHELD_RETRY_MS);
     // While this instance is held or blocks the peer, or its history was replaced, nothing is taken over.
     if (!outcomes.length)
       for (const { selection } of wanted)

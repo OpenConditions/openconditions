@@ -359,6 +359,37 @@ it("holds only its pages back when it is refused, for as long as it was asked to
   expect(failures()).toEqual([]);
 });
 
+it("gives up what it wants no more in one request that arrives, and then only goes on checking", async () => {
+  const selection = { source: EVENTS, coverage: { situation: "events" as const } };
+  await b.settle(A, b.pull(A, [{ selection }]));
+  const open = () => a.sql`SELECT 1 FROM conditions.federation_grant WHERE closed_at IS NULL`;
+  const count = (path: string) => asked.filter((e) => e.path === path).length;
+  const runFor = async (pull: PeerPull, sec: number) => {
+    for (const until = ahead + sec; ahead < until; )
+      ahead += Math.max(1, (await pull.round(known())) / 1000);
+  };
+  expect(await open()).toHaveLength(1);
+
+  const pull = b.pull(A, []);
+  const { fetchImpl } = pull.deps;
+  let lost = 2;
+  pull.deps.fetchImpl = async (input, init) => {
+    if (String(input).endsWith("/peer/grants") && lost-- > 0) throw new TypeError("fetch failed");
+    return fetchImpl(input, init);
+  };
+  asked.length = 0;
+  await runFor(pull, 1800);
+  expect(await open()).toEqual([]);
+  expect(count("/peer/grants")).toBe(1);
+  expect(count("/peer/checks")).toBeGreaterThan(5);
+
+  // A process started later does not know that the peer was told.
+  asked.length = 0;
+  await runFor(b.pull(A, []), 1800);
+  expect(count("/peer/grants")).toBe(1);
+  expect(count("/peer/checks")).toBeGreaterThan(5);
+});
+
 it("leaves a peer alone for an hour at most, whatever it asks for", async () => {
   net.fetchFrom = () => async () =>
     new Response(null, { status: 429, headers: { "retry-after": "99999999" } });
