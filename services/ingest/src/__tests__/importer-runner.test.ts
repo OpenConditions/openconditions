@@ -536,6 +536,11 @@ describe("a runtime that cannot keep a reader from the network", () => {
     expect(nodeUnfit(new Set(["--allow-net"]), "v24.0.0")).toBeUndefined();
     expect(nodeUnfit(new Set(), "v26.0.0")).toMatch(/v26\.0\.0 cannot keep them/);
     expect(nodeUnfit()).toBeUndefined();
+    const needed = /importers need Node\.js (\d+)/.exec(nodeUnfit(new Set())!)![1];
+    for (const path of ["../../package.json", "../../../../package.json"]) {
+      const { engines } = JSON.parse(readFileSync(new URL(path, import.meta.url), "utf8"));
+      expect(engines.node, path).toBe(`>=${needed}`);
+    }
   });
 });
 
