@@ -137,29 +137,57 @@ describe("durable source operational status", () => {
     expect(rows.map((r) => r.payload_hashes)).toEqual([hashes, null]);
   });
 
-  it("does not renew network freshness for an overlap skip", async () => {
-    await recordPoll(sql, "status-cadence", {
-      attemptAt: "2026-09-11T10:00:00.000Z",
-      freshnessWindowSec: 900,
-      outcome: "validated_unchanged",
-      networkValidated: true,
-      durationMs: 20,
-    });
+  it("leaves what a source came to to the poll that a skipped tick met", async () => {
     const { owner } = await testAuthority(sql);
-    await recordUnpolled(sql, owner, "status-cadence", {
-      attemptAt: "2026-09-11T10:05:00.000Z",
-      freshnessWindowSec: 900,
-      outcome: "skipped_overlap",
-      durationMs: 0,
+    const at = (minute: number) => `2026-09-11T10:${String(minute).padStart(2, "0")}:00.000Z`;
+    const status = async () => (await readSourceOperationalStatus(sql)).get("status-overrun");
+    const poll = (minute: number, outcome: "error" | "validated_unchanged") =>
+      recordPoll(sql, "status-overrun", {
+        attemptAt: at(minute),
+        freshnessWindowSec: 900,
+        outcome,
+        networkValidated: outcome !== "error",
+        ...(outcome === "error" ? { error: `timed out at ${minute}` } : {}),
+      });
+    const skip = (minute: number) =>
+      recordUnpolled(sql, owner, "status-overrun", {
+        attemptAt: at(minute),
+        freshnessWindowSec: 900,
+        outcome: "skipped_overlap",
+      });
+
+    // Each poll takes longer than the interval, so a tick passes before it ends.
+    await skip(5);
+    expect(await status()).toBeUndefined();
+    await poll(0, "error");
+    await skip(15);
+    await poll(10, "error");
+    expect(await status()).toMatchObject({
+      lastOutcome: "failed",
+      lastAttemptAt: at(10),
+      consecutiveFailures: 2,
+      lastError: "timed out at 10",
     });
 
-    const status = (await readSourceOperationalStatus(sql)).get("status-cadence");
-    expect(status).toMatchObject({
-      lastOutcome: "skipped_overlap",
-      lastAttemptAt: "2026-09-11T10:05:00.000Z",
-      lastNetworkSuccessAt: "2026-09-11T10:00:00.000Z",
-      freshnessDeadline: "2026-09-11T10:15:00.000Z",
+    await skip(25);
+    await poll(20, "validated_unchanged");
+    expect(await status()).toMatchObject({
+      lastOutcome: "validated_unchanged",
+      lastNetworkSuccessAt: at(20),
+      consecutiveFailures: 0,
     });
+    expect((await status())?.lastError).toBeUndefined();
+    const attempts = await sql<{ outcome: string }[]>`
+      SELECT outcome FROM conditions.source_poll_attempt
+       WHERE source = 'status-overrun' ORDER BY attempted_at`;
+    expect(attempts.map((a) => a.outcome)).toEqual([
+      "failed",
+      "skipped_overlap",
+      "failed",
+      "skipped_overlap",
+      "validated_unchanged",
+      "skipped_overlap",
+    ]);
   });
 
   it("says what a held feed waits for until its next poll", async () => {

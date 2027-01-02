@@ -295,7 +295,8 @@ export async function recordAttempt(
 /**
  * Records a fact about a feed's tick that began no work: it was skipped, or lacks
  * a credential. It leaves a closed attempt of its own, and commits only while
- * the process holds its role.
+ * the process holds its role. A tick that met a running poll leaves the source's
+ * status to that poll, which began before it and would count as the older word.
  */
 export async function recordUnpolled(
   sql: postgres.Sql,
@@ -307,11 +308,16 @@ export async function recordUnpolled(
 ): Promise<void> {
   const at = update.attemptAt ?? new Date().toISOString();
   await sql.begin(async (tx) => {
-    const { error } = await upsertSourceStatus(tx, sourceId, {
-      ...update,
-      attemptAt: at,
-      networkValidated: false,
-    });
+    const error =
+      update.outcome === "skipped_overlap"
+        ? null
+        : (
+            await upsertSourceStatus(tx, sourceId, {
+              ...update,
+              attemptAt: at,
+              networkValidated: false,
+            })
+          ).error;
     await tx`
       INSERT INTO conditions.source_poll_attempt
         (source, attempted_at, finished_at, outcome, network_validated, role, incarnation, error)
