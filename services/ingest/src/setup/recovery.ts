@@ -1,7 +1,9 @@
 import {
+  coreLog,
   type InstanceRecovery,
+  REVISIONED_CLASSES,
   type RecoveryOrigin,
-  recordErasure,
+  readRecovery,
   releaseHold,
 } from "@openconditions/core/server";
 import { plannedBy } from "@openconditions/importer-contract";
@@ -11,9 +13,12 @@ import {
   PUN_BUDGET,
   PUN_HOST,
 } from "@openconditions/ingest-framework";
+import { parseRecordId } from "@openconditions/model";
+import { productionRegistry } from "@openconditions/model-registry";
 import {
-  advanceInstanceRevision,
-  lockInstanceRevision,
+  enforceErasures,
+  eraseRecords,
+  readInstanceRevision,
   StaleRevisionError,
 } from "@openconditions/storage";
 import type postgres from "postgres";
@@ -137,36 +142,64 @@ function budgetUntil(feed: CatalogFeed, resumedAt: Date, now: Date): Date | unde
   return until !== undefined && until > now ? until : undefined;
 }
 
+const isErasable = (id: string) =>
+  (REVISIONED_CLASSES as readonly string[]).includes(parseRecordId(id)?.class ?? "");
+
 /**
- * Records once more that records were erased, by their ids, which only whoever
- * kept the request still knows: no peer's copy of one is taken again.
+ * Erases once more what was erased after the instance was last saved, by the ids
+ * that only whoever kept the request still knows. What the restored database holds
+ * of them goes at once, and nobody brings it again. All of them are erased, or none.
  */
 export async function repeatErasures(
-  { sql }: InstanceContext,
+  { sql, instanceId }: InstanceContext,
   ids: readonly string[],
   who: Actor,
 ): Promise<Decision> {
-  const strange = ids.find((id) => !/^oc:[a-z]+:\S{1,2000}$/.test(id));
-  if (ids.length === 0 || strange !== undefined) {
+  if (ids.length === 0 || !ids.every(isErasable)) {
     throw new InvalidChange(
-      "name each record by its full id, as oc:situation:<instance>:<local id>",
+      "name each situation, feature or offer by its full id, as oc:situation:<instance>:<local id>",
     );
   }
-  return knownCommit(sql, async (tx) => {
-    const { revision } = await lockInstanceRevision(tx);
-    const now = new Date().toISOString();
-    for (const id of ids) await recordErasure(tx, id, now);
-    return recordDecision(tx, {
-      ...who,
-      action: "erase",
-      baseRevision: revision,
-      revision: await advanceInstanceRevision(tx, { restricts: true }),
-      outcome: "restricted",
-      // An erased id says whom it was about: the record keeps how many, never which.
-      review: { records: ids.length },
-      result: {},
-    });
-  });
+  let decision: Decision | undefined;
+  await eraseRecords(
+    // Whoever is told of the decision is told what became of it.
+    { begin: (write) => knownCommit(sql, write) },
+    ids,
+    { registry: productionRegistry(), instanceId, now: new Date().toISOString() },
+    async (tx, before) => {
+      decision = await recordDecision(tx, {
+        ...who,
+        action: "erase",
+        baseRevision: before.revision,
+        revision: (await readInstanceRevision(tx)).revision,
+        outcome: "restricted",
+        // An erased id says whom it was about: the record keeps how many, never which.
+        review: { records: ids.length },
+        result: {},
+      });
+    },
+  );
+  if (decision === undefined) throw new Error("the erasure was not recorded");
+  return decision;
+}
+
+/**
+ * Removes what a restored instance holds of records whose erasure it knows of.
+ * Nobody writes to it while it is held, so nothing of them is there when it goes on. While
+ * any may be left, it does not.
+ */
+async function removeErased({ sql, instanceId }: InstanceContext): Promise<void> {
+  const now = () => new Date().toISOString();
+  try {
+    const found = await enforceErasures(sql, { registry: productionRegistry(), instanceId, now });
+    if (found > 0) coreLog.warn(`[ingest] removed ${found} record(s) that were erased here`);
+  } catch (cause) {
+    const why = cause instanceof Error ? cause.message : String(cause);
+    throw new InvalidChange(
+      `what was erased could not be removed from the restored data, so the instance stays held: ${why}`,
+      { cause },
+    );
+  }
 }
 
 /** What an operator confirms when a restored instance goes on: nobody but them can know either. */
@@ -182,14 +215,20 @@ const RESTORED_FROM: Record<RecoveryOrigin, string> = { setup: "export", databas
 
 /**
  * Lets a restored instance go on. From here it asks publishers again, each once
- * the budget of before is certainly free, and serves what comes in. It is
- * refused until the operator confirmed both things that what it was restored
- * from cannot know.
+ * the budget of before is certainly free, and serves what it holds and what comes
+ * in. It is refused until the operator confirmed both things that what it was
+ * restored from cannot know, and until nothing is held any more of what was erased.
  */
 export async function resumeInstance(
   ctx: InstanceContext,
   { previousStopped, restrictionsCurrent, ...who }: ResumeRequest,
 ): Promise<Decision> {
+  // Before the instance is read as it will go on: any other erasure or change after that moves
+  // the revision this goes by, and is refused below.
+  const restored = await readRecovery(ctx.sql);
+  if (restored?.resumedAt === null && previousStopped && restrictionsCurrent) {
+    await removeErased(ctx);
+  }
   const held = await readBasis(ctx);
   if (held.recovery === undefined) throw new InvalidChange("this installation was not restored");
   if (held.recovery.resumedAt !== null) throw new InvalidChange("it was resumed already");

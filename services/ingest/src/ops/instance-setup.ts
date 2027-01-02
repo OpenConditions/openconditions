@@ -193,7 +193,9 @@ export async function runSetup(call: SetupCall, databaseUrl: string): Promise<nu
     case "erased": {
       if (rest.length === 0) misused("name the records by their ids");
       const decision = await operations.repeatErasures(rest, who());
-      say(decision, () => [`Keeps ${rest.length} record(s) out at revision ${decision.revision}.`]);
+      say(decision, () => [
+        `Removed what is held here of ${rest.length} record(s) and keeps them out, at revision ${decision.revision}.`,
+      ]);
       return 0;
     }
     case "resume": {

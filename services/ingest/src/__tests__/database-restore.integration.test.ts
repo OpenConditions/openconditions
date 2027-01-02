@@ -1,6 +1,7 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isInstanceHeld, recordErasure } from "@openconditions/core/server";
+import { ensureJournalEpoch } from "@openconditions/federation";
 import { acceptSource, createTestDatabase, type TestDatabase } from "@openconditions/test-database";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { claimRole, releaseRole } from "../authority/lease.js";
@@ -23,6 +24,7 @@ import {
   testInstance,
   WHO,
 } from "./helpers/instance.js";
+import { situationDraft, writeSituations } from "./helpers/situations.js";
 
 /** A backup of the database brings back what was taken away after it: nothing may go by that. */
 
@@ -170,16 +172,99 @@ describe("a database that was restored from a backup", () => {
     expect(recovery).toMatchObject({ state: "rebuilding" });
   }, 60_000);
 
-  it("keeps an erasure that is repeated, and the record of it says how many alone", async () => {
-    const id = `oc:situation:${INSTANCE}:erased-1`;
-    const restored = await backup();
-    await recordErasure(t.sql, id, new Date().toISOString());
-    await start(restored.ctx);
-    await restored.operations.repeatErasures([id], WHO);
-    expect(
-      (await restored.sql`SELECT count(*)::int AS n FROM conditions.federation_tombstone`)[0],
-    ).toEqual({ n: 1 });
-  }, 60_000);
+  describe("with records that were erased after it", () => {
+    const SOURCE = "de-autobahn-events";
+    const gone = `oc:situation:${SOURCE}:zzgone 1`;
+    const naming = (ref: string) => ({
+      relations: [{ ref: { class: "situation", id: ref }, relation: "related" }],
+    });
+    const absent = `oc:situation:${SOURCE}:zzabsent`;
+
+    /** A restored database that holds the erased record, one that refers to it and one to a record it lacks. */
+    async function restoredWith() {
+      const said = { headline: [{ lang: "de", text: "zzwords" }] };
+      const drafts = [
+        situationDraft("zzgone 1", said),
+        situationDraft("beside", naming(gone)),
+        situationDraft("other", {
+          ...naming(absent),
+          severity: { label: "minor", source: "derived" },
+        }),
+      ];
+      await writeSituations(t.sql, SOURCE, drafts, new Date().toISOString());
+      const restored = await backup();
+      await start(restored.ctx);
+      return restored;
+    }
+    /** What any table still says of them, but for the row that says that the record is erased. */
+    async function saying(sql: TestInstance["sql"]) {
+      const tables = await sql<{ name: string }[]>`
+        SELECT relname AS name FROM pg_class
+         WHERE relnamespace = 'conditions'::regnamespace AND relkind = 'r'`;
+      const found: string[] = [];
+      for (const { name } of tables) {
+        const rows = await sql`
+          SELECT 1 FROM ${sql(`conditions.${name}`)} r WHERE to_jsonb(r)::text ~ 'zz(gone|words|absent)'
+             AND NOT (to_jsonb(r) @> ${sql.json({ id: gone, tombstone_reason: "rights_revoked" })}
+                      AND to_jsonb(r)::text !~ 'zzwords')`;
+        if (rows.length > 0) found.push(name);
+      }
+      return found;
+    }
+
+    it("removes them with the word that they were, and the record of it says how many alone", async () => {
+      const { sql, operations } = await restoredWith();
+      expect(await saying(sql)).not.toEqual([]);
+      const decision = await operations.repeatErasures([gone, absent], WHO);
+      expect(decision).toMatchObject({ outcome: "restricted", review: { records: 2 } });
+      expect(decision.revision).toBeGreaterThan(decision.baseRevision);
+      // At once, while it is held: also out of what only refers to them, and to one it does not hold.
+      expect(await saying(sql)).toEqual([]);
+      const [kept] = await sql<{ statement: string | null }[]>`
+        SELECT max(statement_hash) AS statement FROM conditions.federation_tombstone`;
+      expect(kept?.statement).toMatch(/^[0-9a-f]{64}$/);
+      const again = await operations.repeatErasures([gone, absent], WHO);
+      expect(again.revision).toBe(decision.revision);
+      for (const strange of ["zzgone", "oc:observation:x:1", "oc:event:x:1"]) {
+        await expect(operations.repeatErasures([gone, strange], WHO)).rejects.toThrow(
+          /by its full id/,
+        );
+      }
+    }, 60_000);
+
+    it("serves nothing of them from the moment it goes on, though it knows their digests alone", async () => {
+      const { sql, operations } = await restoredWith();
+      for (const id of [gone, absent]) await recordErasure(sql, id, new Date().toISOString());
+      // What whoever waits for the instance reads first is what this sees.
+      await sql.unsafe(`
+        CREATE FUNCTION conditions.look() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+          IF EXISTS (SELECT FROM conditions.situation WHERE id = '${gone}' AND tombstoned_at IS NULL)
+             OR EXISTS (SELECT FROM conditions.record_relation) THEN RAISE 'it is served again'; END IF;
+          RETURN NEW; END $$;
+        CREATE TRIGGER look BEFORE UPDATE ON conditions.instance_recovery
+          FOR EACH ROW EXECUTE FUNCTION conditions.look()`);
+      await operations.resume({ ...WHO, ...CONFIRMED });
+      expect(await isInstanceHeld(sql)).toBe(false);
+      expect(await saying(sql)).toEqual([]);
+    }, 60_000);
+
+    it("stays held while they cannot be removed, and goes on once they can", async () => {
+      const { sql, operations } = await restoredWith();
+      for (const id of [gone, absent]) await recordErasure(sql, id, new Date().toISOString());
+      await sql.unsafe(`
+        CREATE FUNCTION conditions.refuse() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+          RAISE 'the disk is full'; END $$;
+        CREATE TRIGGER refuse BEFORE UPDATE ON conditions.situation
+          FOR EACH ROW EXECUTE FUNCTION conditions.refuse()`);
+      await expect(operations.resume({ ...WHO, ...CONFIRMED })).rejects.toThrow(
+        /could not be removed .* stays held: the disk is full/,
+      );
+      expect(await isInstanceHeld(sql)).toBe(true);
+      await sql`DROP TRIGGER refuse ON conditions.situation`;
+      await operations.resume({ ...WHO, ...CONFIRMED });
+      expect(await saying(sql)).toEqual([]);
+    }, 60_000);
+  });
 });
 
 describe("a database that was rolled back in place", () => {
@@ -205,8 +290,15 @@ describe("a database that was rolled back in place", () => {
       await writeFile(mark(), JSON.stringify({ ...seen, ...ahead }));
       expect(await unnotedRestore(t.sql, INSTANCE, env), JSON.stringify(ahead)).toBeDefined();
     }
+    // Nothing in the database says that this history is another one than peers read.
+    const now = new Date().toISOString();
+    const before = await ensureJournalEpoch(t.sql, { now });
+    expect(before.started).toBe(false);
     const { view } = await start(t.ctx);
     expect(view.held).toBe(true);
+    const after = await ensureJournalEpoch(t.sql, { now });
+    expect(after).toMatchObject({ started: true, reason: "requested" });
+    expect(after.epoch).not.toBe(before.epoch);
     // Its operator answers for what the volume remembers, also where another one still does.
     await t.operations.resume({ ...WHO, ...CONFIRMED });
     expect(await unnotedRestore(t.sql, INSTANCE, env)).toBeUndefined();
