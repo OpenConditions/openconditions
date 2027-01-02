@@ -851,37 +851,68 @@ it("keeps enabled JMA probes off the network outside the shared durable acquisit
   expect(fetch).not.toHaveBeenCalled();
 });
 
-it("checks enabled GeoNet using full bounded reconciliation rather than capped discovery", async () => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-  vi.setSystemTime(new Date("2026-11-07T12:00:00Z"));
+describe("checks GeoNet by its whole reconciliation", () => {
   const fixture = `${process.cwd()}/packages/hazards/src/__tests__/fixtures/geonet/`;
   const api = JSON.stringify({
     type: "FeatureCollection",
     features: [JSON.parse(readFileSync(`${fixture}history.geojson`, "utf8")).features[0]],
   });
   const xml = readFileSync(`${fixture}event.xml`);
-  const calls: string[] = [];
-  // Its own catalogue: the clock is older than what other region files date.
-  const feedsDir = testDirectory("feeds-check-");
-  mkdirSync(join(feedsDir, "hazards"));
-  const file = join(feedsDir, "hazards", "nz.jsonc");
-  copyFileSync(`${process.cwd()}/feeds/hazards/nz.jsonc`, file);
-  try {
-    const results = await checkFeeds({
-      feedsDir,
-      files: [file],
-      fetch: (async (url) => {
-        calls.push(String(url));
-        return new Response(String(url).includes("service.geonet") ? xml : api);
-      }) as typeof fetch,
+  const answer = (url: string) => new Response(url.includes("service.geonet") ? xml : api);
+  const check = async (fetch: (url: string) => Response | Promise<Response>) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-11-07T12:00:00Z"));
+    // Its own catalogue: the clock is older than what other region files date.
+    const feedsDir = testDirectory("feeds-check-");
+    mkdirSync(join(feedsDir, "hazards"));
+    const file = join(feedsDir, "hazards", "nz.jsonc");
+    copyFileSync(`${process.cwd()}/feeds/hazards/nz.jsonc`, file);
+    try {
+      const results = await checkFeeds({
+        feedsDir,
+        files: [file],
+        fetch: (async (url) => fetch(String(url))) as typeof globalThis.fetch,
+      });
+      expect(results).toHaveLength(1);
+      return results[0];
+    } finally {
+      vi.useRealTimers();
+    }
+  };
+
+  it("reads the coverage rather than the capped list", async () => {
+    const calls: string[] = [];
+    const result = await check((url) => {
+      calls.push(url);
+      return answer(url);
     });
-    expect(results).toHaveLength(1);
-    expect(results[0]).toMatchObject({ level: "ok", records: 1 });
+    expect(result).toMatchObject({ level: "ok", records: 1 });
     expect(calls.filter((u) => u.includes("starttime="))).toHaveLength(3);
     expect(calls.some((u) => u.includes("/history/"))).toBe(true);
-  } finally {
-    vi.useRealTimers();
-  }
+  });
+
+  it.each([
+    ["is down", () => new Response("busy", { status: 503 }), "HTTP 503"],
+    ["cannot be reached", () => Promise.reject(new TypeError("fetch failed")), "fetch failed"],
+    [
+      "takes too long",
+      () => Promise.reject(new DOMException("aborted due to timeout", "TimeoutError")),
+      "timeout",
+    ],
+  ])("warns when the publisher %s", async (_, history, message) => {
+    quiet();
+    expect(
+      await check((url) => (url.includes("/history/") ? history() : answer(url))),
+    ).toMatchObject({ level: "warning", message: expect.stringContaining(message) });
+  });
+
+  it("fails on an answer its reader refuses", async () => {
+    quiet();
+    const result = await check((url) =>
+      url.includes("/history/") ? new Response("{}") : answer(url),
+    );
+    expect(result).toMatchObject({ level: "error" });
+  });
 });
 
 describe("checks the SMN bulletin by what its index lists", () => {

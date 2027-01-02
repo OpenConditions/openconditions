@@ -235,6 +235,9 @@ async function checkFeed(
   if (acquisition !== undefined && sessionOf(slot, feed) !== undefined) {
     // The whole plan from a state of none, as the first poll of an installation.
     let port: AcquisitionPort | undefined;
+    const signal = AbortSignal.timeout(acquisition.timeoutSec * 1000);
+    // Whether the publisher still owes the last request its answer.
+    let unanswered = false;
     try {
       const started = performance.now();
       const planned: Facts = {
@@ -243,10 +246,14 @@ async function checkFeed(
         endpointUrls: endpointUrls(feed, credentials),
         retained: [],
       };
-      const signal = AbortSignal.timeout(acquisition.timeoutSec * 1000);
       port = new AcquisitionPort({
         limits: acquisition,
-        fetch: fetchFn,
+        fetch: async (input, init) => {
+          unanswered = true;
+          const response = await fetchFn(input, init);
+          unanswered = !response.ok;
+          return response;
+        },
         signal,
         now: () => Date.parse(planned.fetchedAt),
       });
@@ -267,7 +274,16 @@ async function checkFeed(
     } catch (err) {
       if (port?.answers.some(({ body }) => body !== undefined && looksLikeHtml(body)))
         return result("warning", WEB_PAGE);
-      return result("error", redact(errorText(err)));
+      // As below: a reader's refusal is a fault, and so is a limit of ours that does not suffice.
+      if (err instanceof ImporterError) return result("error", redact(errorText(err)));
+      if (signal.aborted) {
+        const limit = `not finished after ${acquisition.timeoutSec} s`;
+        return result("warning", `${limit}: what it answered so far was not assessed`);
+      }
+      return result(
+        unanswered || err instanceof TypeError ? "warning" : "error",
+        redact(errorText(err)),
+      );
     }
   }
 
