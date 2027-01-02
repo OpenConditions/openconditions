@@ -250,6 +250,69 @@ it("keeps a closure the city lists past its planned end, and ends it there until
   expect(inEffect("2026-08-10T10:00:00Z", "2026-08-10T10:00:00Z")).toBe(true);
 });
 
+// Captured on 2 January 2027 from the layer itself, which writes its dates as epochs.
+describe("New Zealand's Highway Information layer", () => {
+  const capture = (name: string) =>
+    readFileSync(join(import.meta.dirname, "fixtures/nzta-nz", name), "utf8");
+  const drafts = read(
+    "nz-nzta-events",
+    capture("highway-information.geojson"),
+    "2027-01-02T02:02:00Z",
+  );
+  const byId = (id: number) =>
+    drafts.find((d) => d["id"] === `oc:situation:nz-nzta-events:${id}`) as SituationDraft;
+
+  it("closes the ramps NZTA closed for Auckland's bridge works, and not the bridge", () => {
+    // 06:00 on 26 December in New Zealand.
+    const validity = { start: "2026-12-25T17:00:00.000Z" };
+    expect(byId(571372)).toMatchObject({
+      kind: "roadworks",
+      subtype: "maintenance",
+      headline: [{ text: "SH 1 Curran Street On-ramp Northbound" }],
+      validity,
+      location: {
+        geometry: { type: "Point", coordinates: [174.739645038992, -36.8384857518093] },
+        roads: [{ name: [{ text: "SH 1" }] }],
+        direction: { compass: "N" },
+      },
+    });
+    for (const id of [571372, 571371])
+      expect(effects(byId(id)), String(id)).toMatchObject([{ kind: "closure", scope: "ramp" }]);
+    expect(byId(571373)).toMatchObject({ validity, severity: { label: "minor" } });
+    expect(effects(byId(571373))).toEqual([]);
+  });
+
+  it("lists works to come and events without an end, and leaves out one that is over", () => {
+    expect(byId(570951)).toMatchObject({
+      kind: "roadworks",
+      validity: { start: "2027-01-05T18:00:00.000Z" },
+    });
+    expect(byId(558239)).toMatchObject({ kind: "incident", subtype: "landslide" });
+    expect(byId(571994)["validity"]).toEqual({
+      status: "active",
+      start: "2027-01-01T23:10:00.000Z",
+    });
+    // Fog of which NZTA says "The road is now clear", with the status "Resolved".
+    expect(byId(571878)).toBeUndefined();
+    expect(drafts).toHaveLength(7);
+  });
+
+  it("says the same of an event whether its dates are epochs or texts", () => {
+    const texts = capture("road-events.geojson");
+    const layer = JSON.parse(texts) as { features: { properties: Record<string, unknown> }[] };
+    let dates = 0;
+    for (const { properties } of layer.features)
+      for (const field of ["startDate", "endDate", "eventCreated", "eventModified"])
+        if (typeof properties[field] === "string") {
+          properties[field] = Date.parse(properties[field]);
+          dates++;
+        }
+    expect(dates).toBeGreaterThan(20);
+    expect(read("nz-nzta-events", JSON.stringify(layer))).toEqual(read("nz-nzta-events", texts));
+  });
+});
+
+// The same layer in June 2026, as the download that has since closed gave it.
 describe("New Zealand's road events", () => {
   const drafts = read(
     "nz-nzta-events",

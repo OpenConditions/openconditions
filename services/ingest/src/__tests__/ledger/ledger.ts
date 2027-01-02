@@ -144,9 +144,9 @@ export const SLOT_LEDGER: Readonly<Record<string, SlotEntry>> = {
     kind: "situations",
     full: {
       feed: "nz-nzta-events",
-      at: "2026-09-18T10:00:00.000Z",
-      payloads: { main: "roads/nzta-nz/road-events.geojson" },
-      gives: { situations: 6 },
+      at: "2027-01-02T02:02:00.000Z",
+      payloads: { main: "roads/nzta-nz/highway-information.geojson" },
+      gives: { situations: 7 },
     },
     nothing: { main: json({ type: "FeatureCollection", features: [] }) },
   },

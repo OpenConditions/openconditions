@@ -1,0 +1,333 @@
+{
+  "type": "FeatureCollection",
+  "features": [
+    {
+      "type": "Feature",
+      "id": 182046,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          176.218342841496,
+          -38.0330819685461
+        ]
+      },
+      "properties": {
+        "OBJECTID": 182046,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "directLineDistance1": "1.78 km north of Awahou",
+        "directLineDistance2": "3.27 km west of Hamurana",
+        "directLineDistance3": "3.98 km northeast of Waiteti",
+        "eventDescription": "Maintenance",
+        "eventType": "Road Work",
+        "expectedResolution": "31/01/2027 00:00",
+        "impact": "Delays",
+        "planned": "True",
+        "restrictions": null,
+        "startDate": 1777377600000,
+        "endDate": 1801306800000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1776917520000,
+        "eventModified": 1781748180000,
+        "GDB_GEOMATTR_DATA": null,
+        "GlobalID": "bb6e3c80-23e9-41f5-b73d-bd476f1d3fab",
+        "eventComments": "From Wednesday 29 April, traffic will be reduced to one lane about 1km north of the SH36/Hamurana Road intersection, while a culvert is replaced. Shortly afterwards, traffic management will be put in place as part of the Hauraki Stream Bridge replacement. This will include traffic signals, stop/go signage, lane and shoulder closures, and a temporary speed limit of 30km/h. Lane restrictions are expected to remain in place until construction is complete in early 2027.\n\n",
+        "locationArea": "SH 36 Hauraki Stream Bridge",
+        "alternativeRoute": "Follow the directions of crews on site.\nOversized vehicles intending to use SH36 are required to detour via SH2, SH33, SH30 and SH5 for travel between Rotorua and Tauranga.",
+        "eventId": 547334,
+        "CreationDate": 1776917735000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798855254000,
+        "Editor": "ETL_Integration_NZTA"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 189148,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          178.292161714614,
+          -37.5935316883389
+        ]
+      },
+      "properties": {
+        "OBJECTID": 189148,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "directLineDistance1": null,
+        "directLineDistance2": null,
+        "directLineDistance3": null,
+        "eventDescription": "Slip",
+        "eventType": "Road Hazard",
+        "expectedResolution": "Until further notice",
+        "impact": "Caution",
+        "planned": "False",
+        "restrictions": null,
+        "startDate": 1786863060000,
+        "endDate": null,
+        "informationSource": "Police",
+        "supplier": "Official",
+        "eventCreated": 1786863060000,
+        "eventModified": 1797284760000,
+        "GDB_GEOMATTR_DATA": null,
+        "GlobalID": "92eda054-b96d-4414-b538-b0605e78029d",
+        "eventComments": "Due to slip works, there is a priority give way in place. Road users are advised to take extra care along this route.",
+        "locationArea": "SH 35 Hicks Bay, near Wharf Road",
+        "alternativeRoute": "Not Applicable",
+        "eventId": 558239,
+        "CreationDate": 1786865413000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798855254000,
+        "Editor": "ETL_Integration_NZTA"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 196997,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          174.08767647564,
+          -35.7310376028281
+        ]
+      },
+      "properties": {
+        "OBJECTID": 196997,
+        "status": "Scheduled",
+        "eventIsland": "North Island",
+        "directLineDistance1": null,
+        "directLineDistance2": null,
+        "directLineDistance3": null,
+        "eventDescription": "Other",
+        "eventType": "Scheduled Road Work",
+        "expectedResolution": "Until further notice",
+        "impact": "Caution",
+        "planned": "True",
+        "restrictions": null,
+        "startDate": 1799172000000,
+        "endDate": 1799290800000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1797549180000,
+        "eventModified": 1797549420000,
+        "GDB_GEOMATTR_DATA": null,
+        "GlobalID": "bcb404ef-0a77-42d8-b704-0acce701ad12",
+        "eventComments": "Due to tree trimming works, there is stop/go traffic management with a 30km/h temporary speed restriction in place. Stop on request and drive with caution. \n",
+        "locationArea": "SH 15 Titoki, near the Hilton Road intersection",
+        "alternativeRoute": "Not Applicable",
+        "eventId": 570951,
+        "CreationDate": 1797549313000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798855254000,
+        "Editor": "ETL_Integration_NZTA"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 197084,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          174.745774016657,
+          -36.8302248148795
+        ]
+      },
+      "properties": {
+        "OBJECTID": 197084,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "directLineDistance1": "1.66 km north of Saint Marys Bay",
+        "directLineDistance2": "1.79 km south of Northcote",
+        "directLineDistance3": "2.14 km southeast of Birkenhead",
+        "eventDescription": "Maintenance",
+        "eventType": "Road Work",
+        "expectedResolution": "11/01/2027 05:00",
+        "impact": "Caution",
+        "planned": "True",
+        "restrictions": null,
+        "startDate": 1798218000000,
+        "endDate": 1799596800000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1798058640000,
+        "eventModified": 1798218000000,
+        "GDB_GEOMATTR_DATA": null,
+        "GlobalID": "77d7c3de-c792-461e-9a35-3cb832d1a5f4",
+        "eventComments": "From Saturday 26 December to Monday 11 January, there are lane restrictions on the Auckland Harbour Bridge. The northbound clip-on lanes will be closed, at all times. \nThree lanes each way are expected to remain open.\nExpect delays and drive with care. \n",
+        "locationArea": "SH 1 Auckland Harbour Bridge, Northbound",
+        "alternativeRoute": "Not applicable. ",
+        "eventId": 571373,
+        "CreationDate": 1798058713000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798855254000,
+        "Editor": "ETL_Integration_NZTA"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 197085,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          174.739645038992,
+          -36.8384857518093
+        ]
+      },
+      "properties": {
+        "OBJECTID": 197085,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "directLineDistance1": "0.72 km north of Saint Marys Bay",
+        "directLineDistance2": "1.48 km northwest of Freemans Bay",
+        "directLineDistance3": "1.52 km north of Ponsonby",
+        "eventDescription": "Maintenance",
+        "eventType": "Road Work",
+        "expectedResolution": "11/01/2027 05:00",
+        "impact": "Road Closed",
+        "planned": "True",
+        "restrictions": null,
+        "startDate": 1798218000000,
+        "endDate": 1799596800000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1798058220000,
+        "eventModified": 1798218840000,
+        "GDB_GEOMATTR_DATA": null,
+        "GlobalID": "19a04aae-05ab-4e7e-ab69-7196232f7513",
+        "eventComments": "This closure is now in place. Delays may be experienced. Follow detour and allow extra time for \nyour journey.",
+        "locationArea": "SH 1 Curran Street On-ramp Northbound",
+        "alternativeRoute": "Follow posted detour.",
+        "eventId": 571372,
+        "CreationDate": 1798058713000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798855254000,
+        "Editor": "ETL_Integration_NZTA"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 197086,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          174.749480338125,
+          -36.8195043563913
+        ]
+      },
+      "properties": {
+        "OBJECTID": 197086,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "directLineDistance1": "0.88 km southeast of Northcote",
+        "directLineDistance2": "1.89 km east of Birkenhead",
+        "directLineDistance3": "1.95 km west of Bayswater",
+        "eventDescription": "Maintenance",
+        "eventType": "Road Work",
+        "expectedResolution": "11/01/2027 05:00",
+        "impact": "Road Closed",
+        "planned": "True",
+        "restrictions": null,
+        "startDate": 1798218000000,
+        "endDate": 1799596800000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1798058100000,
+        "eventModified": 1798220280000,
+        "GDB_GEOMATTR_DATA": null,
+        "GlobalID": "679b1741-ac17-4850-b62d-a3b9b5ffc23e",
+        "eventComments": "This closure is now in place. Delays may be experienced. Follow detour and allow extra time for \nyour journey.",
+        "locationArea": "SH 1 Stafford Road Off-ramp Northbound ",
+        "alternativeRoute": "Follow posted detour.",
+        "eventId": 571371,
+        "CreationDate": 1798058713000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798855254000,
+        "Editor": "ETL_Integration_NZTA"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 197141,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          174.958411360019,
+          -41.0133740826798
+        ]
+      },
+      "properties": {
+        "OBJECTID": 197141,
+        "status": "Resolved",
+        "eventIsland": "North Island",
+        "directLineDistance1": null,
+        "directLineDistance2": null,
+        "directLineDistance3": null,
+        "eventDescription": "Fog",
+        "eventType": "Road Hazard",
+        "expectedResolution": "Until further notice",
+        "impact": "Caution",
+        "planned": "False",
+        "restrictions": null,
+        "startDate": 1798706640000,
+        "endDate": 1798804680000,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1798706640000,
+        "eventModified": 1798804680000,
+        "GDB_GEOMATTR_DATA": null,
+        "GlobalID": "87ee6eb0-7f86-4b41-94ef-763c7a8e55a2",
+        "eventComments": "The road is now clear.",
+        "locationArea": "SH 1 Transmission Gully, Wainui Saddle",
+        "alternativeRoute": "Not applicable",
+        "eventId": 571878,
+        "CreationDate": 1798710313000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798855254000,
+        "Editor": "ETL_Integration_NZTA"
+      }
+    },
+    {
+      "type": "Feature",
+      "id": 197155,
+      "geometry": {
+        "type": "Point",
+        "coordinates": [
+          174.524283832881,
+          -36.2927698038333
+        ]
+      },
+      "properties": {
+        "OBJECTID": 197155,
+        "status": "Active",
+        "eventIsland": "North Island",
+        "directLineDistance1": "0.85 km east of Wellsford",
+        "directLineDistance2": "3.30 km northwest of Wayby Valley",
+        "directLineDistance3": "3.88 km west of Waiteitei",
+        "eventDescription": "Traffic Congestion",
+        "eventType": "Road Hazard",
+        "expectedResolution": "Until further notice",
+        "impact": "Delays",
+        "planned": "False",
+        "restrictions": null,
+        "startDate": 1798845000000,
+        "endDate": null,
+        "informationSource": "NZTA",
+        "supplier": "Official",
+        "eventCreated": 1798845060000,
+        "eventModified": 1798848780000,
+        "GDB_GEOMATTR_DATA": null,
+        "GlobalID": "3e330aeb-d365-481d-9c3a-eda590be99a7",
+        "eventComments": "Due to holiday traffic, motorists are advised to expect delays in both directions on SH1 coming into Wellsford. Allow extra time for your journey.",
+        "locationArea": "SH 1 Brynderwyn to Wellsford, Both Directions",
+        "alternativeRoute": "Not applicable.",
+        "eventId": 571994,
+        "CreationDate": 1798845314000,
+        "Creator": "ETL_Integration_NZTA",
+        "EditDate": 1798855254000,
+        "Editor": "ETL_Integration_NZTA"
+      }
+    }
+  ]
+}

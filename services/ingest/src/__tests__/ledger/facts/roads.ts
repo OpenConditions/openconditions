@@ -179,37 +179,39 @@ export const facts: SlotFacts = {
   ],
   "roads/geojson": [
     {
-      // "SH 2 Kennedy Road Northbound Off-Ramp", impact "Road Closed".
-      record: "540941",
+      // "SH 1 Stafford Road Off-ramp Northbound ", impact "Road Closed".
+      record: "571371",
       expect: {
         closed: true,
         "effects.0.scope": "ramp",
-        "location.roads.0.name.0.text": "SH 2",
+        "location.roads.0.name.0.text": "SH 1",
         "location.roads.0.carriageway": "exit",
         "location.direction.compass": "N",
-        "validity.start": "2026-02-23T17:00:00.000Z",
-        // Its `endDate` of May 2027 is a plan.
+        // 1798218000000, 06:00 on 26 December in New Zealand.
+        "validity.start": "2026-12-25T17:00:00.000Z",
+        // Its `endDate` of 10 January is a plan.
         "validity.end": null,
       },
     },
     {
-      // Impact "Caution".
-      record: "526478",
+      // Works to come, at a place without a direction, impact "Caution".
+      record: "570951",
       expect: {
         closed: false,
         kind: "roadworks",
-        "location.roads.0.name.0.text": "SH 80",
+        "location.roads.0.name.0.text": "SH 15",
         "location.direction": null,
+        "validity.start": "2027-01-05T18:00:00.000Z",
         "validity.end": null,
       },
     },
     {
-      // A slip "until further notice".
-      record: "542780",
+      // A slip "until further notice", without an `endDate`.
+      record: "558239",
       expect: {
         closed: false,
         subtype: "landslide",
-        "validity.start": "2026-03-10T19:41:00.000Z",
+        "validity.start": "2026-08-16T06:51:00.000Z",
         "validity.end": null,
       },
     },

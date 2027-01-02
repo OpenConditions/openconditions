@@ -7,9 +7,12 @@
       "name": "NZTA Road Events (New Zealand)",
       "tier": "authoritative",
       "format": "geojson",
+      // Layer 0 of NZTA's Highway Information service holds the events at a point,
+      // about 50, and answers up to 2,000 a query. Layer 1 holds other events, along
+      // a stretch of road, which this feed does not read.
       "endpoints": {
         "main": {
-          "url": "https://opendata-nzta.opendata.arcgis.com/datasets/NZTA::road-events.geojson",
+          "url": "https://services.arcgis.com/CXBb7LAjgIIdcsPt/arcgis/rest/services/NZTA_Highway_Information/FeatureServer/0/query?where=1%3D1&outFields=*&outSR=4326&f=geojson",
           "cadenceSec": 300,
         },
       },
@@ -29,9 +32,12 @@
           "Road Construction": "roadworks.works.construction",
           "Services": "roadworks",
           "Road Work": "roadworks",
+          "Scheduled Road Work": "roadworks",
           "Road Hazard": "hazard",
         },
         "defaultType": "other",
+        // An event that is over stays in the layer for some hours as "Resolved".
+        "filter": [{ "field": "status", "exclude": ["Resolved"] }],
         "closed": [{ "field": "impact", "include": ["Road Closed"] }],
         // "SH 2 Kennedy Road Northbound Off-Ramp": the highway, the place on it, the
         // way it leads and the ramp, which alone is closed then.
@@ -41,7 +47,7 @@
           "field": "locationArea",
           "pattern": "\\b(?:North|South|East|West)bound\\b",
         },
-        "rampField": { "field": "locationArea", "pattern": "\\b(?:On|Off)[- ]Ramp\\b" },
+        "rampField": { "field": "locationArea", "pattern": "\\b(?:[Oo]n|[Oo]ff)[- ][Rr]amp\\b" },
         "descriptionField": "eventComments",
         "severityField": "impact",
         "severityMap": {
@@ -61,9 +67,9 @@
       "attribution": "NZ Transport Agency Waka Kotahi",
       "privacyUrl": "https://www.nzta.govt.nz/privacy-policy/",
       "terms": {
-        "url": "https://opendata-nzta.opendata.arcgis.com/datasets/ff0c25d3abcc49668703f0e8c2cfdf83",
-        "reviewedAt": "2026-10-29",
-        "note": "Licence review 2026-10-29: CC BY 4.0 (stated informally as 'NZTA 4.0 BY CC'). \"NZTA 4.0 BY CC\"",
+        "url": "https://www.arcgis.com/sharing/rest/content/items/ff0c25d3abcc49668703f0e8c2cfdf83?f=json",
+        "reviewedAt": "2027-01-02",
+        "note": "Licence review 2027-01-02: the item of the feature service states CC BY 4.0 informally, as \"NZTA 4.0 BY CC\".",
       },
     },
   ],
