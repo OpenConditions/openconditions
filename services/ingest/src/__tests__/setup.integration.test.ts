@@ -24,7 +24,7 @@ import { InstanceOperations } from "../instance/operations.js";
 import { settleInstance } from "../instance/settle.js";
 import { readRoleView } from "../instance/view.js";
 import { runSetup } from "../ops/instance-setup.js";
-import { recoveryLines } from "../ops/instance-text.js";
+import { recoveryLines, statusLines } from "../ops/instance-text.js";
 import { createRoleState, type RunDeps, runSource } from "../pipeline/run.js";
 import { ExecutionCache } from "../releases/store.js";
 import { SECTIONS } from "../setup/contents.js";
@@ -633,6 +633,13 @@ describe("a restore", () => {
       operations.resume({ ...WHO, previousStopped: true, restrictionsCurrent: false }),
     ).rejects.toThrow(/deny, revoke, erase and block again what was since then/);
     await operations.deny({ ...WHO, ids: [IRVE], uses: ["display"] });
+    // Said where the guide has them checked, in the words the other commands use.
+    const status = await operations.status();
+    const denied = status.recovery?.products.flatMap(({ waiting }) => waiting);
+    expect(denied?.find(({ id }) => id === IRVE)?.why).toBe("an operator denied it");
+    expect(statusLines(status).join("\n")).toContain(
+      `${IRVE}: waits for a review, as an operator denied it`,
+    );
     await operations.revokeCredentials({ ...WHO, account: ACCOUNT });
     await operations.repeatErasures([`oc:situation:${INSTANCE}:erased-2`], WHO);
     await expect(operations.repeatErasures(["erased-3"], WHO)).rejects.toThrow(/by its full id/);
@@ -682,7 +689,7 @@ describe("a restore", () => {
     expect(fuel).toMatchObject({
       state: "rebuilding",
       rebuilding: [KEYED_FEED],
-      waiting: [{ id: MINETUR, why: expect.stringContaining("review it") }],
+      waiting: [{ id: MINETUR, why: "an operator denied it" }],
     });
     expect(rebuilding.lost.map(({ what }) => what).join("\n")).toMatch(
       /readings, rollups[\s\S]*crowd reports[\s\S]*do not repeat: nz-geonet-quakes/,

@@ -108,7 +108,7 @@ For OpenMapX, use the [command in its guide](https://github.com/OpenMapX/openmap
 
 The approval covers the licence and rights, the terms address, notices, publisher's servers and resources, credentials and what a read sends. If a new release, [definition](configuration.md#catalogue-overrides) or address setting changes one of these, that feed stops and the others carry on. For example, changing the Overpass servers requires a new review. A new review date, polling interval or parser does not stop a feed. A publisher can also rewrite its terms at the same address. OpenConditions cannot detect that until the catalogue records it, so check the terms of feeds you depend on.
 
-`instance status` lists a feed that stopped as `waits for a review`. Preview it again with `--approve` to see what changed, then apply. Going back to an older release does not bring an ended approval back.
+`instance status` lists a feed that stopped as `waits for a review`, and says so if an operator denied it. Preview it again with `--approve` to see what changed, then apply. Going back to an older release does not bring an ended approval back.
 
 If the preview says `held back`, check which uses the instance withholds, why and since when. An ordinary approval leaves the restriction in place. If your evidence covers the stored material as well, run `instance preview --retained <feed>` with one exact feed ID. Patterns and repeated `--retained` options are refused.
 

@@ -1,6 +1,7 @@
 import type { HeldUse } from "../acquisition/plan.js";
 import type { RequestPlan } from "../acquisition/requests.js";
 import type { ReviewDescription } from "../acquisition/review.js";
+import { WITHHELD_BY } from "../acquisition/withheld-by.js";
 import type { HoldReason } from "../capacity/reservations.js";
 import type { CredentialGap } from "../credentials/source.js";
 import type { AccountStanding } from "../instance/accounts.js";
@@ -19,14 +20,6 @@ import type { SetupNeeds } from "../setup/restore.js";
 import { capacityLines } from "./capacity-text.js";
 
 /** What the instance commands say to a terminal. */
-
-const HOLD_REASONS: Record<HeldUse["reason"], string> = {
-  declared: "the definition grants more than was established",
-  terms: "a definition withdrew it",
-  evidence: "its evidence was missing",
-  operator: "an operator denied it",
-  restored: "a later change withdrew part of what was restored",
-};
 
 const text = (value: unknown): string =>
   typeof value === "string" ? value : value === undefined ? "nothing" : JSON.stringify(value);
@@ -207,7 +200,7 @@ function outputLines({ kept, adds, removes, ends, peers, stored }: OutputsPrevie
 function heldLines(held: HeldUse, material?: RetainedMaterial, impact?: RetainedImpact): string[] {
   const uses = [...held.uses, ...(held.shareAlike ? ["use without share-alike"] : [])].join(", ");
   return [
-    ...line("held back", `${uses}: ${HOLD_REASONS[held.reason]}`),
+    ...line("held back", `${uses}: ${WITHHELD_BY[held.reason]}`),
     ...line("since", held.since),
     ...(material
       ? [
@@ -507,9 +500,10 @@ export function statusLines(status: InstanceStatus): string[] {
     ]),
     "",
     ...status.feeds.flatMap((feed) => {
-      const { id, role, approved, adoption, blocked, unused, running, waiting } = feed;
+      const { id, role, approved, adoption, blocked, denied, unused, running, waiting } = feed;
       const stands = blocked && (unused === undefined ? blocked : `${blocked}: ${unused}`);
-      const state = stands ?? (approved ? (waiting?.message ?? "approved") : "waits for a review");
+      const ended = `waits for a review${denied ? `, as ${WITHHELD_BY.operator}` : ""}`;
+      const state = stands ?? (approved ? (waiting?.message ?? "approved") : ended);
       const work = running
         ? `, polling since ${running.since}${running.current ? "" : " (ends without effect)"}`
         : "";

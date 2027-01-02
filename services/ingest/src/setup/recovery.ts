@@ -19,6 +19,7 @@ import {
 import type postgres from "postgres";
 import { planAcquisition } from "../acquisition/plan.js";
 import { policiesOf } from "../acquisition/stored.js";
+import { WITHHELD_BY } from "../acquisition/withheld-by.js";
 import { knownCommit } from "../authority/known-commit.js";
 import { factsOf, slotOf } from "../domains.js";
 import { type Basis, type InstanceContext, readBasis, selectUnder } from "../instance/basis.js";
@@ -419,7 +420,8 @@ export async function recoveryStatus(
       waiting: [],
     };
     products.set(product, entry);
-    const state = plan.decisions.get(feed.id)?.state;
+    const { state, changes } = plan.decisions.get(feed.id) ?? {};
+    const denied = !changes?.length && stored.policies.get(feed.id)?.policy.reason === "operator";
     const budget = recovery.resumedAt && budgetUntil(feed, recovery.resumedAt, now);
     const reservation = reserved.get(feed.id);
     const until = reservation && (!budget || reservation > budget) ? reservation : budget;
@@ -434,7 +436,9 @@ export async function recoveryStatus(
     }
     const why =
       state === "review_required"
-        ? "its terms or requests are others than the ones approved: review it"
+        ? denied
+          ? WITHHELD_BY.operator
+          : "its terms or requests are others than the ones approved: review it"
         : state !== "approved"
           ? `it is ${state}`
           : (missing ??

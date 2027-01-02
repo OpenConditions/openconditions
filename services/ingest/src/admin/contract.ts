@@ -682,6 +682,10 @@ export const statusSchema = describes<ShownStatus>()(
         id: z.string(),
         role: roleSchema,
         approved: z.boolean(),
+        denied: z
+          .literal(true)
+          .optional()
+          .describe("An operator denied a use of it, which ended its approval"),
         adoption: z
           .enum(FEED_ADOPTIONS)
           .describe(

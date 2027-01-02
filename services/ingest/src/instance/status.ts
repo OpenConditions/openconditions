@@ -56,6 +56,8 @@ interface FeedStatus {
   id: string;
   role: IngestRole;
   approved: boolean;
+  /** An operator denied a use of it, which ended its approval. */
+  denied?: true;
   adoption: FeedAdoption;
   /** `on_demand`: its data is as old as the last read of it; absent where no release knows the feed. */
   accessMode?: NonNullable<CatalogFeed["accessMode"]>;
@@ -254,6 +256,9 @@ export async function readInstanceStatus(
         id,
         role,
         approved: approval?.review != null,
+        ...(approval?.review == null && stored.policies.get(id)?.policy.reason === "operator"
+          ? { denied: true as const }
+          : {}),
         adoption: adoptionOf(approval, roles.get(role), id, revision.revision),
         ...(accessMode ? { accessMode } : {}),
         ...(approval?.blocked ? { blocked: approval.blocked } : {}),
