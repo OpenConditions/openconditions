@@ -41,7 +41,8 @@ export interface PlannedCall extends Pick<Call, "at" | "gives"> {
  *   and counted as malformed. The descriptor says the same of its role, unless
  *   the role has live states or stands `among` others as well.
  * - `among`: one of several lists or messages. The others are published, it is
- *   counted as malformed, and nothing ends by being absent from that poll.
+ *   counted as malformed, and a record that is missing from that poll may be in it, so it
+ *   stands for a while.
  */
 type Passes = Readonly<Record<string, readonly ("cut-row" | "beside" | "among")[]>>;
 

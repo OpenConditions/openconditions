@@ -77,7 +77,7 @@ Set `cadenceSec` per [endpoint role](feed-endpoints.md). `freshnessWindowSec` is
 
 Ingest withdraws absent records only when nothing casts doubt on the answer. If a paged response lacks proof of coverage, ingest keeps the previous publication and retries from the last covered update. A failed detail file or an optional role that did not answer can still allow a partial publication. Some roles only describe what the others list, such as the shapes of warning areas. The format's descriptor marks them as `beside`, and records still end while such a role is missing. In both cases ingest gives the reason as `lastError` in [`/feeds/status`](monitoring.md). Where the publisher states a total in an unpaged file, set `snapshot.totalCountPath` and point `snapshot.idPath` at each record's own ID.
 
-A complete snapshot that replaces more than half of the stored records with others is held back like one that [drops to zero](storage.md). This concerns two or more places or at least 20 situations. If most of the missing records can be explained by others that nobody can read, two are enough in either case. Ingest publishes the replacement once three complete answers in a row, over ten minutes, go on with the same list. Two answers do if neither would be held back after the other, so reports that open or close in the meantime change nothing. A list whose entries get new IDs every time, or one that keeps changing places with another, is never confirmed. Set `renewsIds` to `true` only for a publisher that gives the same things new IDs as it goes. A format that always does so says it in its descriptor (`completeness.ids`).
+A complete snapshot that replaces more than half of the stored records with others is held back like one that [drops to zero](storage.md). This concerns two or more places or at least 20 situations. An entry that nobody can read counts as listed. Ingest publishes the replacement once three complete answers in a row, over ten minutes, go on with the same list. Two answers do if neither would be held back after the other, so reports that open or close in the meantime change nothing. A list whose entries get new IDs every time, or one that keeps changing places with another, is never confirmed. Set `renewsIds` to `true` only for a publisher that gives the same things new IDs as it goes. A format that always does so says it in its descriptor (`completeness.ids`).
 
 A CSV or text table has no end mark. If a transfer stops at the end of a row, what arrived is a valid, shorter table. Ingest therefore also holds back a complete snapshot of such a format when it has half as many records as before or fewer, and asks for the same confirmation. A smaller cut can pass and withdraw the missing records until the next whole answer. Where the publisher states the number of rows, check it in the parser.
 
@@ -164,9 +164,16 @@ Use the helpers from `@openconditions/ingest-framework/importer`.
 - `readAnswer(body, what, find)` does the same for an answer that holds something other than one list.
 - `accountForTable(body, text, header, rows)` is for a table whose header you have checked. It throws if the text stops inside the last row.
 - `accountFor(body)` is for any other encoding. Call it once you have checked the root element, the version and the end of the document.
-- `setAside(sourceId, body)` leaves out a body that cannot be read and counts it as malformed. Use it only if its loss ends no record and no state, such as details of something another answer lists.
+- `setAside(sourceId, body)` leaves out a body that cannot be read and counts it as malformed. Use it only if its loss ends no record and no state, such as details of something another answer lists. If a poll reads many files and each holds records of its own, pass `"records"` as a third argument. The other files are published, and a record that is missing may be in the one left out.
 
-If a poll reads many files and each holds records of its own, you can publish those you could read. Call `setAside` for the other and return `situationsComplete: false` or `featuresComplete: false`, so that no record ends by its absence in that poll. Where you cannot tell which records a broken file held, let the error fail the poll.
+The same goes for one entry of a list. Never drop it silently and never let one broken entry fail the whole answer. Say what its loss means, and ingest [keeps the record it is about](storage.md#revisions-and-lifecycle).
+
+- `recordUnread(sourceId, reason, id)` is for an entry that cannot be read but still gives the ID its record is stored under. That record stands as long as the entry is listed. Read the ID before anything else in the entry.
+- `recordSkipped(sourceId, reason)` is for an entry that does not say which record it is. Records that go missing at the same time are kept for a few days.
+- `countSkipped(sourceId, reason)` is for a part or a value that is left out of a record you do return, or for a live state.
+- `readRecord(sourceId, read, out, id)` reads one entry and does the first or second of these if a field has another type than the format gives it.
+
+A test changes one field after another in each format's fixture to a form nobody reads and checks that no record ends. It runs over every format in the [ledger](#add-it-to-the-ledger).
 
 Check a stated count, a minimum size or an end mark where the format has one. A table without any relies on [the check on sudden drops](#updates-and-withdrawals).
 

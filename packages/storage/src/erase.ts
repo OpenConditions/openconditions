@@ -293,22 +293,23 @@ async function dropPastReferences(
   const dropped = { found: false, told: false };
   for (const place of NAMING_PLACES) {
     if (place.part !== "past") continue;
+    const { table } = place;
     const [id, n] = place.key;
     const past = await tx.unsafe<{ id: string; n: string; snapshot: Rec }[]>(
       `${GIVEN} SELECT r.${id} AS id, r.${n}::text AS n, r.snapshot
-         FROM conditions.${place.table} r WHERE ${conditionsOf(place)}`,
+         FROM conditions.${table} r WHERE ${conditionsOf(place)}`,
       namingValues(ids, sources),
     );
     if (past.length === 0) continue;
     dropped.found = true;
-    if (place.table === EVENTS) dropped.told = true;
+    if (table === EVENTS) dropped.told = true;
     const without = past.map((row) => ({
       ...row,
       snapshot: withoutRelations(row.snapshot, namedIn(ids)),
     }));
     for (const batch of writeBatches(without)) {
       await tx.unsafe(
-        `UPDATE conditions.${place.table} t SET snapshot = r.snapshot
+        `UPDATE conditions.${table} t SET snapshot = r.snapshot
            FROM jsonb_to_recordset($1::text::jsonb) AS r(id text, n bigint, snapshot jsonb)
           WHERE t.${id} = r.id AND t.${n} = r.n`,
         [JSON.stringify(batch)],

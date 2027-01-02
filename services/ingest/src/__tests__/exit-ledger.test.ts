@@ -138,6 +138,8 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/pipeline/publish.ts": "the source's own stored records",
   "services/ingest/src/pipeline/rebind.ts": "which records to bind again",
   "services/ingest/src/pipeline/retained-readings.ts": "the source's own stored readings",
+  "services/ingest/src/pipeline/run-finish.ts":
+    "whether a source has records of a class, no record",
   "services/ingest/src/pipeline/segment-profile.ts": EXIT,
   "services/ingest/src/pipeline/segment-speed.ts": EXIT,
   "services/ingest/src/pipeline/session.ts": "which of the source's own records are in force",
@@ -150,6 +152,7 @@ const FILES: Readonly<Record<string, string>> = {
   "services/ingest/src/pipeline/travel-time-match.ts":
     "where a route lies on the graph; the speeds check",
   "services/ingest/src/pipeline/travel-time-speed.ts": EXIT,
+  "services/ingest/src/pipeline/unread-records.ts": "the source's own stored records",
   "services/ingest/src/pipeline/unstated-records.ts": "the source's own stored records",
   "services/ingest/src/publish-routes.ts": EXIT,
   "services/ingest/src/raw/evict.ts": "which raw files to remove",
