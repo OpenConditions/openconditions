@@ -116,6 +116,31 @@ describe.each(["v2", "v3"] as const)("DATEX %s measures", (version) => {
     expect(routingBlockers(closure)).toContain("applicability_unknown");
   });
 
+  it("makes the size of a vehicle a limit only where a measure applies to it", () => {
+    const c = version === "v3" ? "com:" : ":";
+    const size = `<${c}grossWeightCharacteristic><${c}comparisonOperator>equalTo</${c}comparisonOperator><${c}grossVehicleWeight>40</${c}grossVehicleWeight></${c}grossWeightCharacteristic><${c}heightCharacteristic><${c}comparisonOperator>equalTo</${c}comparisonOperator><${c}vehicleHeight>4</${c}vehicleHeight></${c}heightCharacteristic>`;
+    const described = `<${c}vehicleCharacteristics>${size}</${c}vehicleCharacteristics>`;
+    for (const [recordClass, body] of [
+      ["Accident", `<:vehicleInvolved>${described}</:vehicleInvolved>`],
+      [
+        "VehicleObstruction",
+        `<:vehicleObstructionType>brokenDownHeavyLorry</:vehicleObstructionType><:obstructingVehicle>${described}</:obstructingVehicle>`,
+      ],
+    ] as const) {
+      expect(draftOf(version, { recordClass, body }).effects, recordClass).toEqual([]);
+    }
+    const { effects } = draftOf(
+      version,
+      management(
+        `${MANDATORY}<:forVehiclesWithCharacteristicsOf>${size}</:forVehiclesWithCharacteristicsOf>`,
+      ),
+    );
+    expect(effects.flatMap((e) => (e.kind === "dimension_limit" ? [e.dimension] : []))).toEqual([
+      "height",
+      "gross_weight",
+    ]);
+  });
+
   it("keeps a measure for some kinds of place partial", () => {
     const { of } = draftOf(
       version,
